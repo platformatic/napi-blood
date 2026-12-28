@@ -1,0 +1,15 @@
+node_modules/
+npm/
+artifacts/
+target/
+dist/
+.blood/
+*.node
+*.wasm
+*.dylib
+*.dll
+*.so
+.DS_Store
+*.log
+.env
+.env.*

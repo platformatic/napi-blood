@@ -1,0 +1,59 @@
+{
+  "name": "napi-blood",
+  "version": "0.1.0",
+  "description": "Node-API native addon tooling for the Blood programming language, modeled on napi-rs",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": "^20.17.0 || ^22.13.0 || >=23.5.0"
+  },
+  "bin": {
+    "napi-blood": "./src/cli.ts",
+    "napi": "./src/cli.ts"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "napi",
+    "docs",
+    "!src/**/__tests__",
+    "!tests"
+  ],
+  "scripts": {
+    "test": "ava",
+    "check": "node -e \"import('./src/index.ts').then(() => console.log('ok'))\""
+  },
+  "dependencies": {
+    "@inquirer/prompts": "^10.0.3",
+    "clipanion": "^4.0.0-rc.4",
+    "colorette": "^2.0.20",
+    "es-toolkit": "^1.53.1",
+    "js-yaml": "^5.5.0",
+    "semver": "^7.8.6",
+    "typanion": "^3.14.0"
+  },
+  "devDependencies": {
+    "@emnapi/core": "^1.11.3",
+    "@emnapi/runtime": "^1.11.3",
+    "@types/node": "^26.6.6",
+    "ava": "^8.3.0",
+    "emnapi": "^1.11.3",
+    "oxc-parser": "^0.165.1",
+    "typescript": "^6.0.3"
+  },
+  "ava": {
+    "extensions": [
+      "ts"
+    ],
+    "files": [
+      "tests/**/*.spec.ts"
+    ],
+    "timeout": "5m",
+    "workerThreads": false
+  }
+}

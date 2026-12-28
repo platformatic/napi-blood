@@ -1,0 +1,979 @@
+namespace napi;
+
+@repr(transparent) @derive(Copy, Eq)
+pub struct Env { priv raw: u64 }
+pub fn Env.from_raw(raw: u64) -> Env needs { std.Unsafe } { Env { raw } }
+pub fn Env.raw(e: Env) -> u64 { e.raw }
+pub fn Env.null() -> Env { Env { raw: 0 } }
+
+@repr(transparent) @derive(Copy, Eq)
+pub struct Value { priv raw: u64 }
+pub fn Value.from_raw(raw: u64) -> Value needs { std.Unsafe } { Value { raw } }
+pub fn Value.raw(v: Value) -> u64 { v.raw }
+pub fn Value.null() -> Value { Value { raw: 0 } }
+
+@repr(transparent) @derive(Copy, Eq)
+pub struct CallbackInfo { priv raw: u64 }
+pub fn CallbackInfo.from_raw(raw: u64) -> CallbackInfo needs { std.Unsafe } { CallbackInfo { raw } }
+pub fn CallbackInfo.raw(c: CallbackInfo) -> u64 { c.raw }
+
+@derive(Copy, Show)
+pub struct Error { pub status: i32 }
+
+pub fn Error.status(e: Error) -> i32 { e.status }
+
+extern service Napi {
+    fn napi_create_int64(env: Env, value: i64, mut result: Value) -> i32 = "napi_create_int64"
+    fn napi_get_value_int64(env: Env, value: Value, mut result: i64) -> i32 = "napi_get_value_int64"
+    fn napi_get_value_int32(env: Env, value: Value, mut result: i32) -> i32 = "napi_get_value_int32"
+    fn napi_get_value_uint32(env: Env, value: Value, mut result: u32) -> i32 = "napi_get_value_uint32"
+    fn napi_get_value_double(env: Env, value: Value, mut result: f64) -> i32 = "napi_get_value_double"
+    fn napi_get_value_bool(env: Env, value: Value, mut result: bool) -> i32 = "napi_get_value_bool"
+    fn napi_create_double(env: Env, value: f64, mut result: Value) -> i32 = "napi_create_double"
+    fn napi_create_uint32(env: Env, value: u32, mut result: Value) -> i32 = "napi_create_uint32"
+    fn napi_create_int32(env: Env, value: i32, mut result: Value) -> i32 = "napi_create_int32"
+    fn napi_get_boolean(env: Env, value: bool, mut result: Value) -> i32 = "napi_get_boolean"
+    fn napi_get_undefined(env: Env, mut result: Value) -> i32 = "napi_get_undefined"
+    fn napi_create_string_utf8(env: Env, data: [u8], mut result: Value) -> i32 = "napi_create_string_utf8"
+    fn napi_get_value_string_utf8(env: Env, value: Value, @ptr mut buf: Option<[u8]>, cap: std.ffi.CSize, mut out_len: std.ffi.CSize) -> i32 = "napi_get_value_string_utf8"
+    fn blood_napi_get_arg_count(env: Env, info: CallbackInfo, mut out: u32) -> i32 = "blood_napi_get_arg_count"
+    fn blood_napi_get_arg(env: Env, info: CallbackInfo, index: u32, mut out: Value) -> i32 = "blood_napi_get_arg"
+    fn blood_napi_throw_blood_error(env: Env) -> i32 = "blood_napi_throw_blood_error"
+    fn napi_create_function(env: Env, name: std.ffi.CStr, length: std.ffi.CSize, cb: std.ffi.CFn<fn(Env, CallbackInfo) -> Value>, data: Option<std.ffi.MutPtr<()>>, mut result: Value) -> i32 = "napi_create_function"
+    fn blood_napi_create_function(env: Env, name: [u8], cb: std.ffi.CFn<fn(Env, CallbackInfo) -> Value>, data: Option<std.ffi.MutPtr<()>>, mut result: Value) -> i32 = "blood_napi_create_function"
+    fn blood_napi_set_named_property(env: Env, object: Value, name: [u8], value: Value) -> i32 = "blood_napi_set_named_property"
+    fn napi_typeof(env: Env, value: Value, mut result: i32) -> i32 = "napi_typeof"
+    fn napi_get_array_length(env: Env, value: Value, mut result: u32) -> i32 = "napi_get_array_length"
+    fn napi_get_element(env: Env, object: Value, index: u32, mut result: Value) -> i32 = "napi_get_element"
+    fn napi_create_array_with_length(env: Env, length: std.ffi.CSize, mut result: Value) -> i32 = "napi_create_array_with_length"
+    fn napi_set_element(env: Env, object: Value, index: u32, value: Value) -> i32 = "napi_set_element"
+    fn napi_get_null(env: Env, mut result: Value) -> i32 = "napi_get_null"
+}
+
+pub fn check_args(env: Env, info: CallbackInfo, want: u64) -> () needs { Napi } fails { Error } {
+    let count: u32 = 0u32
+    let st = Napi.blood_napi_get_arg_count(env, info, mut count)
+    if st != 0i32 { fail Error { status: st } }
+    if count.to_u64() != want {
+        let _ = Napi.blood_napi_throw_blood_error(env)
+        fail Error { status: -1 }
+    }
+}
+
+pub fn throw_blood_error(env: Env) -> () needs { Napi } {
+    let _ = Napi.blood_napi_throw_blood_error(env)
+}
+
+fn get_arg(env: Env, info: CallbackInfo, index: u64) -> Value needs { Napi } fails { Error } {
+    let out = Value.null()
+    let st = Napi.blood_napi_get_arg(env, info, index.to_u32(), mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn get_i64_value(env: Env, v: Value) -> i64 needs { Napi } fails { Error } {
+    let out: i64 = 0i64
+    let st = Napi.napi_get_value_int64(env, v, mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn get_i64(env: Env, info: CallbackInfo, index: u64) -> i64 needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    get_i64_value(env, v)?
+}
+
+pub fn get_i32_value(env: Env, v: Value) -> i32 needs { Napi } fails { Error } {
+    let out: i32 = 0i32
+    let st = Napi.napi_get_value_int32(env, v, mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn get_i32(env: Env, info: CallbackInfo, index: u64) -> i32 needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    get_i32_value(env, v)?
+}
+
+pub fn get_u32_value(env: Env, v: Value) -> u32 needs { Napi } fails { Error } {
+    let out: u32 = 0u32
+    let st = Napi.napi_get_value_uint32(env, v, mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn get_u32(env: Env, info: CallbackInfo, index: u64) -> u32 needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    get_u32_value(env, v)?
+}
+
+pub fn get_f64_value(env: Env, v: Value) -> f64 needs { Napi } fails { Error } {
+    let out: f64 = 0.0
+    let st = Napi.napi_get_value_double(env, v, mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn get_f64(env: Env, info: CallbackInfo, index: u64) -> f64 needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    get_f64_value(env, v)?
+}
+
+pub fn get_bool_value(env: Env, v: Value) -> bool needs { Napi } fails { Error } {
+    let out: bool = false
+    let st = Napi.napi_get_value_bool(env, v, mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn get_bool(env: Env, info: CallbackInfo, index: u64) -> bool needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    get_bool_value(env, v)?
+}
+
+pub fn get_i8(env: Env, info: CallbackInfo, index: u64) -> i8 needs { Napi } fails { Error } {
+    let x = get_i32(env, info, index)?
+    if x < -128i32 || x > 127i32 { fail Error { status: -1 } }
+    x.to_i8()
+}
+
+pub fn get_u8(env: Env, info: CallbackInfo, index: u64) -> u8 needs { Napi } fails { Error } {
+    let x = get_i32(env, info, index)?
+    if x < 0i32 || x > 255i32 { fail Error { status: -1 } }
+    x.to_u8()
+}
+
+pub fn get_i16(env: Env, info: CallbackInfo, index: u64) -> i16 needs { Napi } fails { Error } {
+    let x = get_i32(env, info, index)?
+    if x < -32768i32 || x > 32767i32 { fail Error { status: -1 } }
+    x.to_i16()
+}
+
+pub fn get_u16(env: Env, info: CallbackInfo, index: u64) -> u16 needs { Napi } fails { Error } {
+    let x = get_i32(env, info, index)?
+    if x < 0i32 || x > 65535i32 { fail Error { status: -1 } }
+    x.to_u16()
+}
+
+pub fn get_u64(env: Env, info: CallbackInfo, index: u64) -> u64 needs { Napi } fails { Error } {
+    let x = get_i64(env, info, index)?
+    if x < 0i64 { fail Error { status: -1 } }
+    x.to_u64()
+}
+
+pub fn get_f32(env: Env, info: CallbackInfo, index: u64) -> f32 needs { Napi } fails { Error } {
+    get_f64(env, info, index)?.to_f32()
+}
+
+pub fn get_i8_value(env: Env, v: Value) -> i8 needs { Napi } fails { Error } {
+    let x = get_i32_value(env, v)?
+    if x < -128i32 || x > 127i32 { fail Error { status: -1 } }
+    x.to_i8()
+}
+
+pub fn get_u8_value(env: Env, v: Value) -> u8 needs { Napi } fails { Error } {
+    let x = get_i32_value(env, v)?
+    if x < 0i32 || x > 255i32 { fail Error { status: -1 } }
+    x.to_u8()
+}
+
+pub fn get_i16_value(env: Env, v: Value) -> i16 needs { Napi } fails { Error } {
+    let x = get_i32_value(env, v)?
+    if x < -32768i32 || x > 32767i32 { fail Error { status: -1 } }
+    x.to_i16()
+}
+
+pub fn get_u16_value(env: Env, v: Value) -> u16 needs { Napi } fails { Error } {
+    let x = get_i32_value(env, v)?
+    if x < 0i32 || x > 65535i32 { fail Error { status: -1 } }
+    x.to_u16()
+}
+
+pub fn get_u64_value(env: Env, v: Value) -> u64 needs { Napi } fails { Error } {
+    let x = get_i64_value(env, v)?
+    if x < 0i64 { fail Error { status: -1 } }
+    x.to_u64()
+}
+
+pub fn get_f32_value(env: Env, v: Value) -> f32 needs { Napi } fails { Error } {
+    get_f64_value(env, v)?.to_f32()
+}
+
+pub fn get_str_value(env: Env, v: Value) -> str needs { Napi } fails { Error } {
+    let len = std.ffi.CSize.from_u64(0u64)
+    let empty_buf: Option<[u8]> = Option.None
+    let st = Napi.napi_get_value_string_utf8(env, v, mut empty_buf, std.ffi.CSize.from_u64(0u64), mut len)
+    if st != 0i32 { fail Error { status: st } }
+    let n = len.to_u64()
+    let buf = Vec.filled<u8>(n + 1u64, 0u8)
+    let copied = std.ffi.CSize.from_u64(0u64)
+    let slice = buf.slice_mut(0u64, n + 1u64)
+    let fill_buf: Option<[u8]> = Option.Some { value: slice }
+    let st2 = Napi.napi_get_value_string_utf8(env, v, mut fill_buf, std.ffi.CSize.from_u64(n + 1u64), mut copied)
+    if st2 != 0i32 { fail Error { status: st2 } }
+    let got = copied.to_u64()
+    try {
+        std.text.from_utf8_slice(buf.view_of()[0u64..got])?
+    } catch {
+        std.Malformed { .. } => fail Error { status: -2 },
+    }
+}
+
+pub fn get_str(env: Env, info: CallbackInfo, index: u64) -> str needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    get_str_value(env, v)?
+}
+
+pub fn put_i64(env: Env, value: i64) -> Value needs { Napi } fails { Error } {
+    let out = Value.null()
+    let st = Napi.napi_create_int64(env, value, mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn put_i32(env: Env, value: i32) -> Value needs { Napi } fails { Error } {
+    let out = Value.null()
+    let st = Napi.napi_create_int32(env, value, mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn put_u32(env: Env, value: u32) -> Value needs { Napi } fails { Error } {
+    let out = Value.null()
+    let st = Napi.napi_create_uint32(env, value, mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn put_f64(env: Env, value: f64) -> Value needs { Napi } fails { Error } {
+    let out = Value.null()
+    let st = Napi.napi_create_double(env, value, mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn put_bool(env: Env, value: bool) -> Value needs { Napi } fails { Error } {
+    let out = Value.null()
+    let st = Napi.napi_get_boolean(env, value, mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn put_i8(env: Env, value: i8) -> Value needs { Napi } fails { Error } { put_i32(env, value.to_i32())? }
+pub fn put_u8(env: Env, value: u8) -> Value needs { Napi } fails { Error } { put_u32(env, value.to_u32())? }
+pub fn put_i16(env: Env, value: i16) -> Value needs { Napi } fails { Error } { put_i32(env, value.to_i32())? }
+pub fn put_u16(env: Env, value: u16) -> Value needs { Napi } fails { Error } { put_u32(env, value.to_u32())? }
+pub fn put_u64(env: Env, value: u64) -> Value needs { Napi } fails { Error } { put_f64(env, value.to_f64())? }
+pub fn put_f32(env: Env, value: f32) -> Value needs { Napi } fails { Error } { put_f64(env, value.to_f64())? }
+
+pub fn put_str(env: Env, value: str) -> Value needs { Napi } fails { Error } {
+    let out = Value.null()
+    let bytes: [u8] = value
+    let st = Napi.napi_create_string_utf8(env, bytes, mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn put_unit(env: Env) -> Value needs { Napi } fails { Error } {
+    let out = Value.null()
+    let st = Napi.napi_get_undefined(env, mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn put_null(env: Env) -> Value needs { Napi } fails { Error } {
+    let out = Value.null()
+    let st = Napi.napi_get_null(env, mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+pub fn is_nullish(env: Env, value: Value) -> bool needs { Napi } fails { Error } {
+    let kind: i32 = 0i32
+    let st = Napi.napi_typeof(env, value, mut kind)
+    if st != 0i32 { fail Error { status: st } }
+    kind == 0i32 || kind == 1i32
+}
+
+fn get_array_element(env: Env, object: Value, index: u64) -> Value needs { Napi } fails { Error } {
+    let out = Value.null()
+    let st = Napi.napi_get_element(env, object, index.to_u32(), mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+fn create_array(env: Env, len: u64) -> Value needs { Napi } fails { Error } {
+    let out = Value.null()
+    let st = Napi.napi_create_array_with_length(env, std.ffi.CSize.from_u64(len), mut out)
+    if st != 0i32 { fail Error { status: st } }
+    out
+}
+
+fn set_array_element(env: Env, array: Value, index: u64, value: Value) -> () needs { Napi } fails { Error } {
+    let st = Napi.napi_set_element(env, array, index.to_u32(), value)
+    if st != 0i32 { fail Error { status: st } }
+}
+
+pub fn get_option_i8(env: Env, info: CallbackInfo, index: u64) -> Option<i8> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    if is_nullish(env, v)? { return Option.None }
+    Option.Some { value: get_i8(env, info, index)? }
+}
+
+pub fn get_option_i16(env: Env, info: CallbackInfo, index: u64) -> Option<i16> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    if is_nullish(env, v)? { return Option.None }
+    Option.Some { value: get_i16(env, info, index)? }
+}
+
+pub fn get_option_i32(env: Env, info: CallbackInfo, index: u64) -> Option<i32> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    if is_nullish(env, v)? { return Option.None }
+    Option.Some { value: get_i32(env, info, index)? }
+}
+
+pub fn get_option_i64(env: Env, info: CallbackInfo, index: u64) -> Option<i64> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    if is_nullish(env, v)? { return Option.None }
+    Option.Some { value: get_i64(env, info, index)? }
+}
+
+pub fn get_option_u8(env: Env, info: CallbackInfo, index: u64) -> Option<u8> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    if is_nullish(env, v)? { return Option.None }
+    Option.Some { value: get_u8(env, info, index)? }
+}
+
+pub fn get_option_u16(env: Env, info: CallbackInfo, index: u64) -> Option<u16> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    if is_nullish(env, v)? { return Option.None }
+    Option.Some { value: get_u16(env, info, index)? }
+}
+
+pub fn get_option_u32(env: Env, info: CallbackInfo, index: u64) -> Option<u32> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    if is_nullish(env, v)? { return Option.None }
+    Option.Some { value: get_u32(env, info, index)? }
+}
+
+pub fn get_option_u64(env: Env, info: CallbackInfo, index: u64) -> Option<u64> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    if is_nullish(env, v)? { return Option.None }
+    Option.Some { value: get_u64(env, info, index)? }
+}
+
+pub fn get_option_f32(env: Env, info: CallbackInfo, index: u64) -> Option<f32> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    if is_nullish(env, v)? { return Option.None }
+    Option.Some { value: get_f32(env, info, index)? }
+}
+
+pub fn get_option_f64(env: Env, info: CallbackInfo, index: u64) -> Option<f64> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    if is_nullish(env, v)? { return Option.None }
+    Option.Some { value: get_f64(env, info, index)? }
+}
+
+pub fn get_option_bool(env: Env, info: CallbackInfo, index: u64) -> Option<bool> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    if is_nullish(env, v)? { return Option.None }
+    Option.Some { value: get_bool(env, info, index)? }
+}
+
+pub fn get_option_str(env: Env, info: CallbackInfo, index: u64) -> Option<str> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    if is_nullish(env, v)? { return Option.None }
+    Option.Some { value: get_str(env, info, index)? }
+}
+
+pub fn put_option_i8(env: Env, value: Option<i8>) -> Value needs { Napi } fails { Error } {
+    match value {
+        Option.Some { value: inner } => { put_i8(env, inner)? },
+        Option.None => { put_null(env)? },
+    }
+}
+
+pub fn put_option_i16(env: Env, value: Option<i16>) -> Value needs { Napi } fails { Error } {
+    match value {
+        Option.Some { value: inner } => { put_i16(env, inner)? },
+        Option.None => { put_null(env)? },
+    }
+}
+
+pub fn put_option_i32(env: Env, value: Option<i32>) -> Value needs { Napi } fails { Error } {
+    match value {
+        Option.Some { value: inner } => { put_i32(env, inner)? },
+        Option.None => { put_null(env)? },
+    }
+}
+
+pub fn put_option_i64(env: Env, value: Option<i64>) -> Value needs { Napi } fails { Error } {
+    match value {
+        Option.Some { value: inner } => { put_i64(env, inner)? },
+        Option.None => { put_null(env)? },
+    }
+}
+
+pub fn put_option_u8(env: Env, value: Option<u8>) -> Value needs { Napi } fails { Error } {
+    match value {
+        Option.Some { value: inner } => { put_u8(env, inner)? },
+        Option.None => { put_null(env)? },
+    }
+}
+
+pub fn put_option_u16(env: Env, value: Option<u16>) -> Value needs { Napi } fails { Error } {
+    match value {
+        Option.Some { value: inner } => { put_u16(env, inner)? },
+        Option.None => { put_null(env)? },
+    }
+}
+
+pub fn put_option_u32(env: Env, value: Option<u32>) -> Value needs { Napi } fails { Error } {
+    match value {
+        Option.Some { value: inner } => { put_u32(env, inner)? },
+        Option.None => { put_null(env)? },
+    }
+}
+
+pub fn put_option_u64(env: Env, value: Option<u64>) -> Value needs { Napi } fails { Error } {
+    match value {
+        Option.Some { value: inner } => { put_u64(env, inner)? },
+        Option.None => { put_null(env)? },
+    }
+}
+
+pub fn put_option_f32(env: Env, value: Option<f32>) -> Value needs { Napi } fails { Error } {
+    match value {
+        Option.Some { value: inner } => { put_f32(env, inner)? },
+        Option.None => { put_null(env)? },
+    }
+}
+
+pub fn put_option_f64(env: Env, value: Option<f64>) -> Value needs { Napi } fails { Error } {
+    match value {
+        Option.Some { value: inner } => { put_f64(env, inner)? },
+        Option.None => { put_null(env)? },
+    }
+}
+
+pub fn put_option_bool(env: Env, value: Option<bool>) -> Value needs { Napi } fails { Error } {
+    match value {
+        Option.Some { value: inner } => { put_bool(env, inner)? },
+        Option.None => { put_null(env)? },
+    }
+}
+
+pub fn put_option_str(env: Env, value: Option<str>) -> Value needs { Napi } fails { Error } {
+    match value {
+        Option.Some { value: inner } => { put_str(env, inner)? },
+        Option.None => { put_null(env)? },
+    }
+}
+
+fn array_len(env: Env, value: Value) -> u64 needs { Napi } fails { Error } {
+    let len: u32 = 0u32
+    let st = Napi.napi_get_array_length(env, value, mut len)
+    if st != 0i32 { fail Error { status: st } }
+    len.to_u64()
+}
+
+pub fn get_vec_i8(env: Env, info: CallbackInfo, index: u64) -> Vec<i8> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    let out = Vec.new<i8>()
+    for i in 0..array_len(env, v)? {
+        out.push(get_i8_value(env, get_array_element(env, v, i)?)?)
+    }
+    out
+}
+
+pub fn get_vec_i16(env: Env, info: CallbackInfo, index: u64) -> Vec<i16> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    let out = Vec.new<i16>()
+    for i in 0..array_len(env, v)? {
+        out.push(get_i16_value(env, get_array_element(env, v, i)?)?)
+    }
+    out
+}
+
+pub fn get_vec_i32(env: Env, info: CallbackInfo, index: u64) -> Vec<i32> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    let out = Vec.new<i32>()
+    for i in 0..array_len(env, v)? {
+        out.push(get_i32_value(env, get_array_element(env, v, i)?)?)
+    }
+    out
+}
+
+pub fn get_vec_i64(env: Env, info: CallbackInfo, index: u64) -> Vec<i64> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    let out = Vec.new<i64>()
+    for i in 0..array_len(env, v)? {
+        out.push(get_i64_value(env, get_array_element(env, v, i)?)?)
+    }
+    out
+}
+
+pub fn get_vec_u8(env: Env, info: CallbackInfo, index: u64) -> Vec<u8> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    let out = Vec.new<u8>()
+    for i in 0..array_len(env, v)? {
+        out.push(get_u8_value(env, get_array_element(env, v, i)?)?)
+    }
+    out
+}
+
+pub fn get_vec_u16(env: Env, info: CallbackInfo, index: u64) -> Vec<u16> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    let out = Vec.new<u16>()
+    for i in 0..array_len(env, v)? {
+        out.push(get_u16_value(env, get_array_element(env, v, i)?)?)
+    }
+    out
+}
+
+pub fn get_vec_u32(env: Env, info: CallbackInfo, index: u64) -> Vec<u32> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    let out = Vec.new<u32>()
+    for i in 0..array_len(env, v)? {
+        out.push(get_u32_value(env, get_array_element(env, v, i)?)?)
+    }
+    out
+}
+
+pub fn get_vec_u64(env: Env, info: CallbackInfo, index: u64) -> Vec<u64> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    let out = Vec.new<u64>()
+    for i in 0..array_len(env, v)? {
+        out.push(get_u64_value(env, get_array_element(env, v, i)?)?)
+    }
+    out
+}
+
+pub fn get_vec_f32(env: Env, info: CallbackInfo, index: u64) -> Vec<f32> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    let out = Vec.new<f32>()
+    for i in 0..array_len(env, v)? {
+        out.push(get_f32_value(env, get_array_element(env, v, i)?)?)
+    }
+    out
+}
+
+pub fn get_vec_f64(env: Env, info: CallbackInfo, index: u64) -> Vec<f64> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    let out = Vec.new<f64>()
+    for i in 0..array_len(env, v)? {
+        out.push(get_f64_value(env, get_array_element(env, v, i)?)?)
+    }
+    out
+}
+
+pub fn get_vec_bool(env: Env, info: CallbackInfo, index: u64) -> Vec<bool> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    let out = Vec.new<bool>()
+    for i in 0..array_len(env, v)? {
+        out.push(get_bool_value(env, get_array_element(env, v, i)?)?)
+    }
+    out
+}
+
+pub fn get_vec_str(env: Env, info: CallbackInfo, index: u64) -> Vec<str> needs { Napi } fails { Error } {
+    let v = get_arg(env, info, index)?
+    let out = Vec.new<str>()
+    for i in 0..array_len(env, v)? {
+        out.push(get_str_value(env, get_array_element(env, v, i)?)?)
+    }
+    out
+}
+
+pub fn put_vec_i8(env: Env, value: Vec<i8>) -> Value needs { Napi } fails { Error } {
+    let out = create_array(env, value.len())?
+    for i in 0..value.len() {
+        set_array_element(env, out, i, put_i8(env, value[i])?)?
+    }
+    out
+}
+
+pub fn put_vec_i16(env: Env, value: Vec<i16>) -> Value needs { Napi } fails { Error } {
+    let out = create_array(env, value.len())?
+    for i in 0..value.len() {
+        set_array_element(env, out, i, put_i16(env, value[i])?)?
+    }
+    out
+}
+
+pub fn put_vec_i32(env: Env, value: Vec<i32>) -> Value needs { Napi } fails { Error } {
+    let out = create_array(env, value.len())?
+    for i in 0..value.len() {
+        set_array_element(env, out, i, put_i32(env, value[i])?)?
+    }
+    out
+}
+
+pub fn put_vec_i64(env: Env, value: Vec<i64>) -> Value needs { Napi } fails { Error } {
+    let out = create_array(env, value.len())?
+    for i in 0..value.len() {
+        set_array_element(env, out, i, put_i64(env, value[i])?)?
+    }
+    out
+}
+
+pub fn put_vec_u8(env: Env, value: Vec<u8>) -> Value needs { Napi } fails { Error } {
+    let out = create_array(env, value.len())?
+    for i in 0..value.len() {
+        set_array_element(env, out, i, put_u8(env, value[i])?)?
+    }
+    out
+}
+
+pub fn put_vec_u16(env: Env, value: Vec<u16>) -> Value needs { Napi } fails { Error } {
+    let out = create_array(env, value.len())?
+    for i in 0..value.len() {
+        set_array_element(env, out, i, put_u16(env, value[i])?)?
+    }
+    out
+}
+
+pub fn put_vec_u32(env: Env, value: Vec<u32>) -> Value needs { Napi } fails { Error } {
+    let out = create_array(env, value.len())?
+    for i in 0..value.len() {
+        set_array_element(env, out, i, put_u32(env, value[i])?)?
+    }
+    out
+}
+
+pub fn put_vec_u64(env: Env, value: Vec<u64>) -> Value needs { Napi } fails { Error } {
+    let out = create_array(env, value.len())?
+    for i in 0..value.len() {
+        set_array_element(env, out, i, put_u64(env, value[i])?)?
+    }
+    out
+}
+
+pub fn put_vec_f32(env: Env, value: Vec<f32>) -> Value needs { Napi } fails { Error } {
+    let out = create_array(env, value.len())?
+    for i in 0..value.len() {
+        set_array_element(env, out, i, put_f32(env, value[i])?)?
+    }
+    out
+}
+
+pub fn put_vec_f64(env: Env, value: Vec<f64>) -> Value needs { Napi } fails { Error } {
+    let out = create_array(env, value.len())?
+    for i in 0..value.len() {
+        set_array_element(env, out, i, put_f64(env, value[i])?)?
+    }
+    out
+}
+
+pub fn put_vec_bool(env: Env, value: Vec<bool>) -> Value needs { Napi } fails { Error } {
+    let out = create_array(env, value.len())?
+    for i in 0..value.len() {
+        set_array_element(env, out, i, put_bool(env, value[i])?)?
+    }
+    out
+}
+
+pub fn put_vec_str(env: Env, value: Vec<str>) -> Value needs { Napi } fails { Error } {
+    let out = create_array(env, value.len())?
+    for i in 0..value.len() {
+        set_array_element(env, out, i, put_str(env, value[i].clone())?)?
+    }
+    out
+}
+
+pub fn put_value(env: Env, value: Value) -> Value needs { Napi } fails { Error } {
+    let _ = env
+    value
+}
+
+@deriver(derive_napi, uses: [
+    Env,
+    CallbackInfo,
+    Value,
+    Value.null,
+    check_args,
+    throw_blood_error,
+    get_i8,
+    get_i16,
+    get_i32,
+    get_i64,
+    get_u8,
+    get_u16,
+    get_u32,
+    get_u64,
+    get_f32,
+    get_f64,
+    get_bool,
+    get_str,
+    put_i8,
+    put_i16,
+    put_i32,
+    put_i64,
+    put_u8,
+    put_u16,
+    put_u32,
+    put_u64,
+    put_f32,
+    put_f64,
+    put_bool,
+    put_str,
+    put_unit,
+    get_option_i8,
+    get_option_i16,
+    get_option_i32,
+    get_option_i64,
+    get_option_u8,
+    get_option_u16,
+    get_option_u32,
+    get_option_u64,
+    get_option_f32,
+    get_option_f64,
+    get_option_bool,
+    get_option_str,
+    put_option_i8,
+    put_option_i16,
+    put_option_i32,
+    put_option_i64,
+    put_option_u8,
+    put_option_u16,
+    put_option_u32,
+    put_option_u64,
+    put_option_f32,
+    put_option_f64,
+    put_option_bool,
+    put_option_str,
+    get_vec_i8,
+    get_vec_i16,
+    get_vec_i32,
+    get_vec_i64,
+    get_vec_u8,
+    get_vec_u16,
+    get_vec_u32,
+    get_vec_u64,
+    get_vec_f32,
+    get_vec_f64,
+    get_vec_bool,
+    get_vec_str,
+    put_vec_i8,
+    put_vec_i16,
+    put_vec_i32,
+    put_vec_i64,
+    put_vec_u8,
+    put_vec_u16,
+    put_vec_u32,
+    put_vec_u64,
+    put_vec_f32,
+    put_vec_f64,
+    put_vec_bool,
+    put_vec_str,
+])
+pub trait Export {
+    fn marker() -> str
+}
+
+priv fn helper_type_suffix(s: std.meta.Schema, ty: std.meta.Ty) -> str fails { std.meta.Refused } {
+    match std.meta.ty_node(s, ty) {
+        std.meta.TyNode.Bool => "bool",
+        std.meta.TyNode.Str => "str",
+        std.meta.TyNode.Scalar { kind } => match kind {
+            std.meta.Scalar.I8 => "i8",
+            std.meta.Scalar.I16 => "i16",
+            std.meta.Scalar.I32 => "i32",
+            std.meta.Scalar.I64 => "i64",
+            std.meta.Scalar.U8 => "u8",
+            std.meta.Scalar.U16 => "u16",
+            std.meta.Scalar.U32 => "u32",
+            std.meta.Scalar.U64 => "u64",
+            std.meta.Scalar.F32 => "f32",
+            std.meta.Scalar.F64 => "f64",
+            _ => fail std.meta.Refused { field: "", reason: "unsupported numeric type for @derive(napi.Export)" },
+        },
+        _ => fail std.meta.Refused { field: "", reason: "unsupported nested type for @derive(napi.Export)" },
+    }
+}
+
+priv fn get_helper_name(s: std.meta.Schema, ty: std.meta.Ty) -> str fails { std.meta.Refused } {
+    match std.meta.instance_item(s, ty, "std.Option") {
+        std.Option.Some { value: inner } => {
+            let suffix = helper_type_suffix(s, inner)?
+            return "napi.get_option_".concat(suffix)
+        },
+        std.Option.None => (),
+    }
+    match std.meta.instance_item(s, ty, "std.Vec") {
+        std.Option.Some { value: inner } => {
+            let suffix = helper_type_suffix(s, inner)?
+            return "napi.get_vec_".concat(suffix)
+        },
+        std.Option.None => (),
+    }
+    match std.meta.ty_node(s, ty) {
+        std.meta.TyNode.Bool => "napi.get_bool",
+        std.meta.TyNode.Str => "napi.get_str",
+        std.meta.TyNode.Scalar { kind } => match kind {
+            std.meta.Scalar.I8 => "napi.get_i8",
+            std.meta.Scalar.I16 => "napi.get_i16",
+            std.meta.Scalar.I32 => "napi.get_i32",
+            std.meta.Scalar.I64 => "napi.get_i64",
+            std.meta.Scalar.U8 => "napi.get_u8",
+            std.meta.Scalar.U16 => "napi.get_u16",
+            std.meta.Scalar.U32 => "napi.get_u32",
+            std.meta.Scalar.U64 => "napi.get_u64",
+            std.meta.Scalar.F32 => "napi.get_f32",
+            std.meta.Scalar.F64 => "napi.get_f64",
+            _ => fail std.meta.Refused { field: "", reason: "unsupported numeric parameter type" },
+        },
+        _ => fail std.meta.Refused { field: "", reason: "unsupported parameter type for @derive(napi.Export)" },
+    }
+}
+
+priv fn put_helper_name(s: std.meta.Schema, ty: std.meta.Ty) -> str fails { std.meta.Refused } {
+    match std.meta.instance_item(s, ty, "std.Option") {
+        std.Option.Some { value: inner } => {
+            let suffix = helper_type_suffix(s, inner)?
+            return "napi.put_option_".concat(suffix)
+        },
+        std.Option.None => (),
+    }
+    match std.meta.instance_item(s, ty, "std.Vec") {
+        std.Option.Some { value: inner } => {
+            let suffix = helper_type_suffix(s, inner)?
+            return "napi.put_vec_".concat(suffix)
+        },
+        std.Option.None => (),
+    }
+    match std.meta.ty_node(s, ty) {
+        std.meta.TyNode.Unit => "napi.put_unit",
+        std.meta.TyNode.Bool => "napi.put_bool",
+        std.meta.TyNode.Str => "napi.put_str",
+        std.meta.TyNode.Scalar { kind } => match kind {
+            std.meta.Scalar.I8 => "napi.put_i8",
+            std.meta.Scalar.I16 => "napi.put_i16",
+            std.meta.Scalar.I32 => "napi.put_i32",
+            std.meta.Scalar.I64 => "napi.put_i64",
+            std.meta.Scalar.U8 => "napi.put_u8",
+            std.meta.Scalar.U16 => "napi.put_u16",
+            std.meta.Scalar.U32 => "napi.put_u32",
+            std.meta.Scalar.U64 => "napi.put_u64",
+            std.meta.Scalar.F32 => "napi.put_f32",
+            std.meta.Scalar.F64 => "napi.put_f64",
+            _ => fail std.meta.Refused { field: "", reason: "unsupported numeric return type" },
+        },
+        _ => fail std.meta.Refused { field: "", reason: "unsupported return type for @derive(napi.Export)" },
+    }
+}
+
+@budget(max_steps: 1000000)
+pub fn derive_napi(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        derive_napi_inner(s)?
+    } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}
+
+priv fn derive_napi_inner(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let std.meta.DefShape.Fn { sig, .. } = info.shape else {
+        fail std.meta.Refused { field: info.name.clone(), reason: "only a function derives `napi.Export`" }
+    }
+    let target = s.target
+    let b = std.meta.builder(s)
+    let env_t = std.meta.named_ty(mut b, std.meta.declared_use(s, "napi.Env")?)
+    let cb_t = std.meta.named_ty(mut b, std.meta.declared_use(s, "napi.CallbackInfo")?)
+    let value_t = std.meta.named_ty(mut b, std.meta.declared_use(s, "napi.Value")?)
+    let check_fn = std.meta.declared_use(s, "napi.check_args")?
+    let throw_fn = std.meta.declared_use(s, "napi.throw_blood_error")?
+    let null_fn = std.meta.declared_use(s, "napi.Value.null")?
+    let env = std.meta.param(mut b, 0u32)
+    let cb = std.meta.param(mut b, 1u32)
+
+    // Convert each argument into a local, remembering (name, type, expression).
+    let names: Vec<str> = []
+    let tys: Vec<std.meta.Ty> = []
+    let decoded: Vec<std.meta.Expr> = []
+    for i in 0..sig.params.len() {
+        let p = sig.params[i]
+        if std.meta.is_inout(p.convention) {
+            fail std.meta.Refused { field: p.name.clone(), reason: "exported functions cannot take `mut` parameters" }
+        }
+        let helper_path = get_helper_name(s, p.ty)?
+        let helper = std.meta.declared_use(s, helper_path)?
+        let idx = std.meta.u64_lit(mut b, i)
+        let call = std.meta.fn_call(mut b, helper, [
+            std.meta.read_arg(env),
+            std.meta.read_arg(cb),
+            std.meta.read_arg(idx),
+        ])
+        let prop = std.meta.push_expr(mut b, std.meta.ExprNode.Propagate { value: call })
+        names.push(std.meta.numbered("__napi_arg_", i))
+        tys.push(p.ty)
+        decoded.push(prop)
+    }
+
+    // Build target call args from locals.
+    let call_args: Vec<std.meta.CallArg> = []
+    for i in 0..names.len() {
+        let loc = std.meta.local(mut b, names[i])
+        call_args.push(std.meta.CallArg { convention: std.meta.Convention.Read, value: loc })
+    }
+    let target_call = std.meta.fn_call(mut b, target, call_args)
+
+    // Convert the return value (or produce undefined for unit).
+    let put_path = put_helper_name(s, sig.return_type)?
+    let put_fn = std.meta.declared_use(s, put_path)?
+    let final_body: std.meta.Expr = if std.meta.ty_node(s, sig.return_type) is std.meta.TyNode.Unit {
+        let call_stmt = if sig.fails.len() != 0 {
+            std.meta.push_expr(mut b, std.meta.ExprNode.Propagate { value: target_call })
+        } else {
+            target_call
+        };
+        let put_call = std.meta.fn_call(mut b, put_fn, [std.meta.read_arg(env)])
+        let prop_put = std.meta.push_expr(mut b, std.meta.ExprNode.Propagate { value: put_call })
+        std.meta.block_tail(mut b, [call_stmt], prop_put)
+    } else {
+        let value_expr: std.meta.Expr = if sig.fails.len() != 0 {
+            std.meta.push_expr(mut b, std.meta.ExprNode.Propagate { value: target_call })
+        } else {
+            target_call
+        };
+        let put_call = std.meta.fn_call(mut b, put_fn, [std.meta.read_arg(env), std.meta.read_arg(value_expr)])
+        std.meta.push_expr(mut b, std.meta.ExprNode.Propagate { value: put_call })
+    };
+
+    // Wrap decoded lets around the final body, in reverse order.
+    let body: std.meta.Expr = final_body;
+    for k in 0..names.len() {
+        let i = names.len() - 1 - k
+        body = std.meta.let_expr(mut b, names[i], tys[i], decoded[i], body)
+    }
+
+    // Check argument count first.
+    let n_lit = std.meta.u64_lit(mut b, sig.params.len())
+    let check_call = std.meta.fn_call(mut b, check_fn, [
+        std.meta.read_arg(env),
+        std.meta.read_arg(cb),
+        std.meta.read_arg(n_lit),
+    ])
+    let check_prop = std.meta.push_expr(mut b, std.meta.ExprNode.Propagate { value: check_call })
+    let try_body = std.meta.block_tail(mut b, [check_prop], body)
+
+    // Catch any failure, throw a JS error, and return null.
+    let throw_call = std.meta.fn_call(mut b, throw_fn, [std.meta.read_arg(env)])
+    let null_call = std.meta.fn_call(mut b, null_fn, [])
+    let catch_body = std.meta.block_tail(mut b, [throw_call], null_call)
+    let wild = std.meta.wild_pat(mut b)
+    let arm = std.meta.arm(mut b, wild, catch_body)
+    let try_expr = std.meta.push_expr(mut b, std.meta.ExprNode.Try {
+        body: try_body,
+        arms: [arm],
+        pass_on: false,
+    })
+
+    let attrs: Vec<std.meta.AttrArg> = []
+    let params: Vec<std.meta.ParamSig> = [
+        std.meta.ParamSig { name: "env", ty: env_t, convention: std.meta.Convention.Read, attrs, refined: Option.None },
+        std.meta.ParamSig { name: "info", ty: cb_t, convention: std.meta.Convention.Read, attrs: [], refined: Option.None },
+    ]
+    std.meta.define(b, params, value_t, try_expr)
+}
