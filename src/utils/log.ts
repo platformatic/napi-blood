@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 const DEBUG_ENABLED = Boolean(
   process.env.DEBUG && /(?:^|,|\s)(?:\*|napi(?:-blood)?(?::\*)?)(?:,|$)/.test(process.env.DEBUG),
 )
@@ -53,4 +54,7 @@ export function debugFactory(namespace: string): Debugger {
   return fn
 }
 
-export const CLI_VERSION = '0.1.0'
+// Resolves from both `src/utils` (development) and `dist/utils` (published).
+export const CLI_VERSION: string = JSON.parse(
+  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+).version

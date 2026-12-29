@@ -39,3 +39,18 @@ jobs:
       - run: npm ci
 
       - run: npm test
+
+      # Node.js refuses to strip types under node_modules, so the published
+      # package must run from its compiled `dist/`. Install the packed tarball
+      # and build an addon with it.
+      - name: Packed CLI works as a dependency
+        run: |
+          npm pack
+          tarball="$PWD/$(ls napi-blood-*.tgz)"
+          mkdir "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          npm init -y > /dev/null
+          npm install "$tarball"
+          npx napi-blood new addon --no-interactive --name addon --min-node-api 8
+          cd addon
+          npx napi-blood build --platform
+          node -e "const assert = require('node:assert'); assert.strictEqual(require('.').add(20, 22), 42)"

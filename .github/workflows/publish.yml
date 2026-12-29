@@ -50,6 +50,10 @@ jobs:
       - name: Run tests
         run: npm test
 
+      # `npm publish --ignore-scripts` below skips `prepare`, so build here.
+      - name: Build
+        run: npm run build
+
       - name: Bump version and push release commit and tag
         id: bump
         env:

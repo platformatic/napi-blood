@@ -18,7 +18,7 @@ cd napi-blood
 npm install
 ```
 
-The project uses Node's native type stripping: `.ts` files import each other with explicit `.ts` extensions, and there is no build step for the CLI.
+The project uses Node's native type stripping: `.ts` files import each other with explicit `.ts` extensions, and development needs no build step: run `node src/cli.ts`. The published package is different. Node.js refuses to strip types under `node_modules`, so `npm run build` compiles `src/` to `dist/` with `tsc`, and `bin`, `main` and `exports` in `package.json` point there. `prepare` runs the build on `npm install` and for Git dependencies; the release workflow runs it before publishing. The build does not type-check (`noCheck`).
 
 ## 2. Run the test suite
 

@@ -29,6 +29,7 @@ import {
   resolveBloodPackage,
   sanitizeBloodPackageName,
 } from '../utils/blood.ts'
+import { CLI_VERSION } from '../utils/log.ts'
 import { syncRegistration } from '../utils/register.ts'
 
 const debug = debugFactory('new')
@@ -447,7 +448,7 @@ export async function newProject(userOptions: RawNewOptions) {
         test: 'ava',
       },
       devDependencies: {
-        'napi-blood': '^0.1.0',
+        'napi-blood': `^${CLI_VERSION}`,
         ava: '^8.3.0',
       },
       napi: {

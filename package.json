@@ -16,23 +16,26 @@
     "node": "^22.13.0 || >=23.5.0"
   },
   "bin": {
-    "napi-blood": "./src/cli.ts",
-    "napi": "./src/cli.ts"
+    "napi-blood": "./dist/cli.js",
+    "napi": "./dist/cli.js"
   },
-  "main": "./src/index.ts",
-  "types": "./src/index.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
-    "src",
+    "dist",
     "napi",
-    "docs",
-    "!src/**/__tests__",
-    "!tests"
+    "docs"
   ],
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
     "test": "ava",
     "check": "node -e \"import('./src/index.ts').then(() => console.log('ok'))\""
   },
