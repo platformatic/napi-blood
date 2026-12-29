@@ -4,8 +4,16 @@
   "description": "Node-API native addon tooling for the Blood programming language, modeled on napi-rs",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/platformatic/napi-blood.git"
+  },
+  "bugs": {
+    "url": "https://github.com/platformatic/napi-blood/issues"
+  },
+  "homepage": "https://github.com/platformatic/napi-blood#readme",
   "engines": {
-    "node": "^20.17.0 || ^22.13.0 || >=23.5.0"
+    "node": "^22.13.0 || >=23.5.0"
   },
   "bin": {
     "napi-blood": "./src/cli.ts",

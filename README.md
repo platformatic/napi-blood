@@ -27,6 +27,24 @@ Documentation follows the [Diátaxis](https://diataxis.fr/) framework and lives 
 - [Reference](docs/reference/README.md)
 - [Explanation](docs/explanation/README.md)
 
+## Agent skill
+
+An agent skill for building and publishing Blood Node-API addons ships in [`.agents/skills/napi-blood/SKILL.md`](.agents/skills/napi-blood/SKILL.md).
+
+## Publishing
+
+Releases are published to npm from GitHub Actions using npm trusted publishing (OIDC) and provenance. Run the release script from a clean `main` branch:
+
+```sh
+# first release (publishes the current 0.1.0 version)
+./scripts/release.sh 0.1.0
+
+# later releases
+./scripts/release.sh patch
+```
+
+The first release bootstraps the package on npm and registers the trusted publisher (requires `npm login`); see [Release napi-blood](docs/how-to/release-napi-blood.md) for details.
+
 ## Development
 
 ```sh

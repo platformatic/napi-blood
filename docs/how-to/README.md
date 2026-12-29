@@ -6,6 +6,7 @@ These guides solve specific tasks in an existing `napi-blood` project. If you ar
 - [Build prebuilt platform packages](build-prebuilt-packages.md)
 - [Configure WASI and Emscripten targets](configure-wasi-and-emscripten.md)
 - [Publish platform packages](publish-platform-packages.md)
+- [Release napi-blood](release-napi-blood.md)
 - [Rename a project](rename-a-project.md)
 - [Integrate with CI](integrate-with-ci.md)
 - [Contribute to napi-blood](contribute.md)

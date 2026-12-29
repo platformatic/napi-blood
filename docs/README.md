@@ -21,6 +21,7 @@ The documentation is organised using [Diátaxis](https://diataxis.fr/). Pick the
 - [Build prebuilt platform packages](how-to/build-prebuilt-packages.md)
 - [Configure WASI and Emscripten targets](how-to/configure-wasi-and-emscripten.md)
 - [Publish platform packages](how-to/publish-platform-packages.md)
+- [Release napi-blood](how-to/release-napi-blood.md)
 - [Rename a project](how-to/rename-a-project.md)
 - [Integrate with CI](how-to/integrate-with-ci.md)
 - [Contribute to napi-blood](how-to/contribute.md)

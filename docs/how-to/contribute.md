@@ -13,7 +13,7 @@ This guide shows how to set up a development checkout, run the tests, and make c
 ## 1. Install dependencies
 
 ```sh
-git clone git@github.com:mcollina/napi-blood.git
+git clone git@github.com:platformatic/napi-blood.git
 cd napi-blood
 npm install
 ```
