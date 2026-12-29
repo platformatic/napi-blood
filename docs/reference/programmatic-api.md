@@ -1,6 +1,6 @@
 # Programmatic API
 
-The CLI is exposed as an importable module from `src/index.ts`. It uses native TypeScript type stripping; from this repository import the `.ts` entry directly in a Node.js 22.13+/23.5+ project (when installed as a package, import from `napi-blood` instead).
+The CLI is exposed as an importable module from `src/index.ts`. From this repository, import the `.ts` entry directly; Node.js 22.13+/23.5+ strips the types. When installed as a package, import from `napi-blood`, which resolves to the compiled `dist/index.js`.
 
 ```ts
 import { NapiCli } from './src/index.ts'

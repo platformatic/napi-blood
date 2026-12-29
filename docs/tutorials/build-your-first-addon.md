@@ -4,10 +4,10 @@ In this tutorial you will create a Blood Node-API addon, compile it into a `.nod
 
 ## Prerequisites
 
-- Node.js 22.13+ or 23.5+ (Node.js 24+ recommended). The CLI itself is written in TypeScript and relies on Node's native type stripping.
+- Node.js 22.13+ or 23.5+ (Node.js 24+ recommended). The CLI is published as compiled JavaScript; a checkout runs its TypeScript sources through Node's native type stripping.
 - A Blood compiler available as `blood` on your `PATH`, or its location set in `BLOOD_BIN`. Verify with `blood --version`.
 - Git installed and available as `git`.
-- The `napi-blood` CLI available as a command. From a checkout of this repository run `npm install && npm link`, or invoke the CLI as `node /path/to/napi-blood/src/cli.ts`.
+- The `napi-blood` CLI available as a command: `npm install --save-dev napi-blood` in a project, or `npm install --global napi-blood`. From a checkout of this repository run `npm install && npm link`, or invoke the CLI as `node /path/to/napi-blood/src/cli.ts`.
 
 ## 1. Create the project
 
