@@ -6,7 +6,7 @@ This guide explains how to publish a new version of the `napi-blood` CLI itself 
 
 The repository has two workflows:
 
-- `.github/workflows/ci.yml` runs `npm ci && npm test` on Node.js 22 and 24 for pushes to `main` and pull requests.
+- `.github/workflows/ci.yml` runs `npm ci && npm test` on Node.js 22, 24 and 26, with the Blood toolchain installed, for pushes to `main` and pull requests.
 - `.github/workflows/publish.yml` is a `workflow_dispatch` workflow with a required `version` input (`patch`, `minor`, `major`, or an explicit semver version) and an optional `prerelease` boolean input. It:
   1. checks out the selected ref, installs dependencies, and runs the tests,
   2. bumps `package.json` and `package-lock.json` to the requested version,
