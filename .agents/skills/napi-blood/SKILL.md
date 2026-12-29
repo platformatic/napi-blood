@@ -88,7 +88,7 @@ Keep the existing `add` export for scaffolded projects, and keep `@export("node_
 - CLI commands: `src/commands/*` (Clipanion option extensions + interactive prompts), base defs in `src/def/*`, API logic in `src/api/*`, utilities in `src/utils/*`, loaders in `src/api/templates/*`.
 - Runtime changes: add raw symbol to `napi/napi_shim.c` (lazy `dlsym`/`GetProcAddress`), declare in `Napi` extern service, add typed helpers in `napi/src/lib.blood`, and update `derive_napi` `uses:`/helper dispatch if generated wrappers need them. Verify end-to-end with a scratch project build and Node require.
 - Docs follow Diátaxis under `docs/{tutorials,how-to,reference,explanation}`; update relevant docs when CLI/config/runtime behavior changes.
-- Releases use `./scripts/release.sh <version>` on a clean `main`; the Publish workflow uses npm trusted publishing and provenance. See `docs/how-to/release-napi-blood.md`.
+- Releases trigger `.github/workflows/publish.yml` via `workflow_dispatch` (`version`, optional `prerelease`), either from the Actions UI, `gh workflow run publish.yml -f version=patch`, or `./scripts/release.sh patch`. The workflow bumps/commits/tags, publishes via npm trusted publishing with provenance, and creates the GitHub release. See `docs/how-to/release-napi-blood.md`.
 
 ## Verify before finishing
 

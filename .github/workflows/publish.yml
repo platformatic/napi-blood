@@ -1,49 +1,32 @@
-name: Publish
+name: Publish release
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number or patch, minor, major'
+        required: true
+        type: string
+      prerelease:
+        description: 'Release as pre-release'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Verify package
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
-      - run: npm ci
-
-      - run: npm test
-
-      - name: Verify tag matches package.json version
-        if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          set -euo pipefail
-          version=$(node -p "require('./package.json').version")
-          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match package.json version v${version}" >&2
-            exit 1
-          fi
-
   publish:
-    name: Publish to npm and create GitHub release
-    needs: verify
+    name: Publish release
     runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -51,28 +34,75 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           cache: npm
 
-      - run: npm ci
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Publish package to npm
-        shell: bash
+      - name: Run tests
+        run: npm test
+
+      - name: Bump version and push release commit and tag
+        id: bump
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          ACTOR: ${{ github.actor }}
         run: |
           set -euo pipefail
-          package_name=$(node -p "require('./package.json').name")
-          version=$(node -p "require('./package.json').version")
-          if npm view "${package_name}@${version}" version >/dev/null 2>&1; then
-            echo "${package_name}@${version} is already published on npm; skipping publish."
-          else
-            npm publish --provenance --access public --ignore-scripts
+          previous_version=$(node -p "require('./package.json').version")
+          requested="${RELEASE_VERSION#v}"
+
+          if [ "$requested" = "$previous_version" ]; then
+            echo "Requested version ${requested} matches package.json; pass patch, minor, major, or a different version." >&2
+            exit 1
           fi
+
+          npm version "$requested" --no-git-tag-version >/dev/null
+          version=$(node -p "require('./package.json').version")
+          tag="v${version}"
+
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null 2>&1 ||
+             git ls-remote --tags origin "refs/tags/${tag}" | grep -q .; then
+            echo "Tag ${tag} already exists." >&2
+            exit 1
+          fi
+
+          git config user.name "$ACTOR"
+          git config user.email "${ACTOR}@users.noreply.github.com"
+          git add package.json package-lock.json
+          git commit -m "Release ${tag}" -m "Signed-off-by: ${ACTOR} <${ACTOR}@users.noreply.github.com>"
+          git tag -a "$tag" -m "Release ${tag}"
+          git push origin "HEAD:${GITHUB_REF}"
+          git push origin "$tag"
+
+          {
+            echo "version=${version}"
+            echo "tag=${tag}"
+            echo "previous_tag=v${previous_version}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish to npm
+        env:
+          RELEASE_VERSION: ${{ steps.bump.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          npm_tag=latest
+          if [ "$PRERELEASE" = 'true' ] || [[ "$RELEASE_VERSION" == *-* ]]; then
+            npm_tag=next
+          fi
+          npm publish --provenance --access public --ignore-scripts --tag "$npm_tag"
 
       - name: Create GitHub release
-        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.bump.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            echo "GitHub release ${GITHUB_REF_NAME} already exists; skipping."
+          tag="v${RELEASE_VERSION}"
+          flags=(--verify-tag --generate-notes)
+          if [ "$PRERELEASE" = 'true' ] || [[ "$RELEASE_VERSION" == *-* ]]; then
+            flags+=(--prerelease)
           else
-            gh release create "${GITHUB_REF_NAME}" --generate-notes --verify-tag
+            flags+=(--latest)
           fi
+          gh release create "$tag" "${flags[@]}"

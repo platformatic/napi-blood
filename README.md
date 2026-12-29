@@ -33,17 +33,19 @@ An agent skill for building and publishing Blood Node-API addons ships in [`.age
 
 ## Publishing
 
-Releases are published to npm from GitHub Actions using npm trusted publishing (OIDC) and provenance. Run the release script from a clean `main` branch:
+Releases are published from GitHub Actions using npm trusted publishing (OIDC) and provenance. Trigger the `Publish release` workflow with a version (via the Actions UI or CLI):
 
 ```sh
-# first release (publishes the current 0.1.0 version)
-./scripts/release.sh 0.1.0
+gh workflow run publish.yml --repo platformatic/napi-blood --ref main -f version=patch
 
-# later releases
+# or use the helper script
 ./scripts/release.sh patch
+
+# prerelease
+./scripts/release.sh 0.2.0-rc.1 --prerelease
 ```
 
-The first release bootstraps the package on npm and registers the trusted publisher (requires `npm login`); see [Release napi-blood](docs/how-to/release-napi-blood.md) for details.
+The workflow runs tests, bumps `package.json`/`package-lock.json`, commits and tags the release, publishes to npm, and creates the GitHub release. See [Release napi-blood](docs/how-to/release-napi-blood.md) for details.
 
 ## Development
 
