@@ -41,7 +41,7 @@ The command runs interactively by default. Pass `--no-interactive` to use the su
 
 ### Generated files
 
-`new` writes `package.json`, `package.blood`, `workspace.blood`, `src/lib.blood`, `napi/` (copied from this repository), `index.js`, `index.d.ts` (when enabled), `browser.js` for WASI targets, `README.md`, `.gitignore`, `.gitattributes`, and optionally `.github/workflows/CI.yml`.
+`new` writes `package.json`, `package.blood`, `workspace.blood`, `src/lib.blood`, `src/napi_generated.blood`, `napi/` (copied from this repository), `index.js`, `index.d.ts` (when enabled), `browser.js` for WASI targets, `README.md`, `.gitignore`, `.gitattributes`, and optionally `.github/workflows/CI.yml`.
 
 Requirements and validation:
 
@@ -54,6 +54,8 @@ Requirements and validation:
 ## `napi-blood build`
 
 Compile the Blood package into a native `.node` or `.wasm` artifact, generate the JS binding and TypeScript declarations, and (for WASM targets) generate loaders and worker files.
+
+Before compiling, `build` rewrites `napi_generated.blood` in the package's source directory with the registration of every derived export, unless the addon defines `napi_register_module_v1` itself. See [Registering exports](blood-manifest.md#registering-exports). `--verbose` prints whether the file was written, unchanged or skipped.
 
 ```sh
 napi-blood build [options]

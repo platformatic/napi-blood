@@ -22,44 +22,32 @@ Read the docs before inventing behavior: [`docs/README.md`](../../../docs/README
 
 ## Adding or changing a Blood export
 
-The current runtime supports `@derive(napi.Export)` on functions only. Each export needs four coordinated pieces in `src/lib.blood`:
+Derive the export in `src/lib.blood` and build with `napi-blood build`; nothing else is needed:
 
 ```blood
 @derive(napi.Export)
 pub fn greet(name: str) -> str needs { napi.Napi } {
     "Hello, ${name}!"
 }
-
-@c_fn("blood_napi_cb_greet")
-fn blood_napi_cb_greet(env: napi.Env, info: napi.CallbackInfo) -> napi.Value needs { napi.Napi } {
-    Export_for_greet(env, info)
-}
-
-pub extern service NapiSymbols {
-    @c_symbol("blood_napi_cb_greet")
-    fn cb_greet() -> std.ffi.CFn<fn(napi.Env, napi.CallbackInfo) -> napi.Value>;
-}
-
-@export("napi_register_module_v1")
-pub fn register(env: napi.Env, exports: napi.Value) -> napi.Value needs { napi.Napi, NapiSymbols } {
-    let f = napi.Value.null()
-    let _ = napi.Napi.blood_napi_create_function(env, "greet", NapiSymbols.cb_greet(), Option.None, mut f)
-    let _ = napi.Napi.blood_napi_set_named_property(env, exports, "greet", f)
-    exports
-}
 ```
 
-Keep the existing `add` export for scaffolded projects, and keep `@export("node_api_module_get_api_version_v1")` returning the configured minimum Node-API version.
+`napi-blood build` rewrites `src/napi_generated.blood` (thunks, `NapiSymbols`, `napi_register_module_v1`) from the derives before compiling. Never edit that file; commit it. A plain `blood build` does not refresh it. If the addon's own source defines `napi_register_module_v1`, the CLI generates nothing and registration is manual.
+
+Keep `@export("node_api_module_get_api_version_v1")` returning the configured minimum Node-API version.
 
 ### Signature rules
 
-- Supported: `i8`–`i64`, `u8`–`u64`, `f32`, `f64`, `bool`, `str`, `()`, `Option<T>`, `Vec<T>` where `T` is one of the scalar/string types. No nested generics (`Option<Vec<i64>>`) and no `mut` parameters.
-- Wrapper name is `Export_for_<fn>`; the `@c_fn` symbol must be declared in the `NapiSymbols` service and attached in `register`. Directly passing named functions as callbacks fails Blood closure rules — use the `CFn` thunk idiom.
+- Supported: `i8`–`i64`, `u8`–`u64`, `f32`, `f64`, `bool`, `str`, `()`, `napi.Buffer`, `@derive(napi.Object)` structs, and `Option<T>` / `Vec<T>` over any of them, nested. No `mut` parameters (except a method's instance).
+- Bytes: use `napi.Buffer` (`.data: Vec<u8>`, `napi.Buffer.from_vec(move v)`); accepts Buffer/TypedArray/DataView/ArrayBuffer, returns Buffer, copies both ways. `Vec<u8>` is a JS number array.
+- Objects: `@derive(napi.Object) pub struct P { pub x: f64, pub tag: Option<str> }` crosses as a plain object by value; field types must implement `napi.Object`. Missing property = `.None` for `Option`, error otherwise.
+- Classes: `@derive(napi.Constructor) pub fn counter_new(n: i64) -> Counter`, `@derive(napi.Method) pub fn counter_add(mut c: Counter, n: i64) -> i64` (first param is the instance). The class is exported under the struct name; a method's JS name is the fn name minus the `counter_` prefix (`Counter.add` also gives `add`). A class needs a constructor. Max 65,535 live instances.
+- Manual registration only: wrappers are `Export_for_<fn>` / `Constructor_for_<fn>` / `Method_for_<fn>`; each needs a `@c_fn` thunk and a `@c_symbol` op in an extern service, then `napi.define_function` / `define_class` / `define_method` / `set_property` from a `fails { napi.Error }` function that `register` wraps in `try`.
 - Generated wrappers check exact argument count. `Option.None` returns JS `null`; inputs accept `null` or `undefined`, but callers must still pass the argument (despite TS optional `?`).
 - JS gets `number` for all numerics (including `i64`/`u64`, no BigInt), `string` for `str`, arrays for `Vec<T>`. `()` returns `undefined`.
+- A Blood trap (index out of range, overflow, failed assertion) surfaces as JS `Error` with code `ERR_BLOOD_TRAP` and the trap message. Use `napi.throw_error(env, code, message)` before failing for a custom error.
 - Failures in Blood wrappers surface as JS `Error` with code `ERR_BLOOD`; current `check_args` arity mismatch and caught Blood failures use `Blood native function failed`.
 - Reserved identifier: never export `__napiBindingTarget` (build/typegen reject it).
-- Type declarations are parsed from Blood source (`@derive(napi.Export)` signatures), not from the compiled binary. Rebuild to refresh `index.d.ts`.
+- Type declarations are parsed from Blood source (the `napi` derives on functions and structs), not from the compiled binary. Rebuild to refresh `index.d.ts`.
 
 ## Packaging and publishing flow
 

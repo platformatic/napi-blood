@@ -1,0 +1,98 @@
+// Fixture for tests/e2e.spec.ts: one addon that uses every value kind the
+// `napi` runtime supports.
+namespace values
+
+@derive(napi.Export)
+pub fn add(a: i64, b: i64) -> i64 needs { napi.Napi } { a + b }
+
+@derive(napi.Export)
+pub fn reverse(input: napi.Buffer) -> napi.Buffer {
+    let out = Vec.new<u8>()
+    let n = input.data.len()
+    for i in 0..n { out.push(input.data[n - 1 - i]) }
+    napi.Buffer.from_vec(move out)
+}
+
+@derive(napi.Export)
+pub fn maybe_len(input: Option<napi.Buffer>) -> Option<napi.Buffer> {
+    match input {
+        Option.Some { value: b } => if b.len() == 0 { Option.None } else { Option.Some { value: napi.Buffer.from_vec([b.len().to_u8()]) } },
+        Option.None => Option.None,
+    }
+}
+
+@derive(napi.Object)
+pub struct Point { pub x: f64, pub y: f64, pub label: Option<str> }
+
+@derive(napi.Object)
+pub struct Shape { pub name: str, pub points: Vec<Point>, pub origin: Point, pub data: napi.Buffer, pub count: u32, pub closed: bool }
+
+@derive(napi.Export)
+pub fn translate(p: Point, dx: f64) -> Point {
+    Point { x: p.x + dx, y: p.y, label: p.label.clone() }
+}
+
+@derive(napi.Export)
+pub fn describe(s: Shape) -> Shape {
+    let pts = Vec.new<Point>()
+    for i in 0..s.points.len() { pts.push(Point { x: s.points[i].x * 2.0, y: s.points[i].y * 2.0, label: Option.Some { value: "p${i}" } }) }
+    Shape { name: "${s.name}!", points: pts, origin: Point { x: s.origin.x, y: s.origin.y, label: s.origin.label.clone() }, data: napi.Buffer.from_vec(s.data.data.clone()), count: s.count + 1u32, closed: !s.closed }
+}
+
+@derive(napi.Export)
+pub fn centroids(groups: Vec<Vec<Point>>, fallback: Option<Point>) -> Vec<Option<Point>> {
+    let out = Vec.new<Option<Point>>()
+    for i in 0..groups.len() {
+        if groups[i].len() == 0 {
+            match fallback {
+                Option.Some { value: f } => out.push(Option.Some { value: Point { x: f.x, y: f.y, label: f.label.clone() } }),
+                Option.None => out.push(Option.None),
+            }
+        } else {
+            let sx = 0.0
+            let sy = 0.0
+            for j in 0..groups[i].len() { sx = sx + groups[i][j].x; sy = sy + groups[i][j].y }
+            let n = groups[i].len().to_f64()
+            out.push(Option.Some { value: Point { x: sx / n, y: sy / n, label: Option.None } })
+        }
+    }
+    out
+}
+
+/// Reads past the end of `xs` when `i` is out of range, which traps.
+@derive(napi.Export)
+pub fn pick(xs: Vec<i64>, i: u64) -> i64 { xs[i] }
+
+@derive(Copy, Show)
+pub struct Negative {}
+
+pub struct Counter { count: i64, log: Vec<str> }
+
+@derive(napi.Constructor)
+pub fn counter_new(start: i64) -> Counter { Counter { count: start, log: [] } }
+
+@derive(napi.Method)
+pub fn counter_add(mut c: Counter, n: i64) -> i64 fails { Negative } {
+    if n < 0 { fail Negative {} }
+    c.count = c.count + n
+    c.log.push("add ${n}")
+    c.count
+}
+
+@derive(napi.Method)
+pub fn counter_value(c: Counter) -> i64 { c.count }
+
+@derive(napi.Method)
+pub fn counter_log(c: Counter) -> Vec<str> { c.log.clone() }
+
+@derive(napi.Method)
+pub fn counter_move_to(mut c: Counter, p: Point) -> Point {
+    c.count = p.x.to_i64()
+    Point { x: p.x, y: p.y, label: Option.Some { value: "moved" } }
+}
+
+pub struct Other { v: i64 }
+@derive(napi.Constructor)
+pub fn other_new() -> Other { Other { v: 7 } }
+@derive(napi.Method)
+pub fn other_get(o: Other) -> i64 { o.v }

@@ -8,6 +8,7 @@ Node-API native addon tooling for the [Blood](https://bloodlang.org/) programmin
 - `napi-blood build` compiles Blood packages with `blood build --emit cdylib`, writes platform artifacts, generates CommonJS/ESM loaders, TypeScript declarations, and WASI/Emscripten loaders.
 - `napi-blood artifacts`, `create-npm-dirs`, `pre-publish`, `rename`, `universalize`, and `version` implement the napi-rs-style prebuilt binary workflow with platform-specific optional npm packages.
 - The `napi/` Blood package provides N-API handles, `@derive(napi.Export)` wrappers, and JS value conversions for scalars, strings, booleans, `Option<T>`, and `Vec<T>`.
+- `napi.Buffer` passes bytes as a Node.js `Buffer`, `@derive(napi.Object)` passes structs as plain objects, and `@derive(napi.Constructor)` / `@derive(napi.Method)` expose a Blood struct as a JavaScript class.
 
 ## Usage
 

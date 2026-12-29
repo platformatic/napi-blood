@@ -34,6 +34,9 @@ TypeScript parameter names and types come from the Blood signature; default valu
 | `Vec<T>`, `std.Vec<T>` | `Array<T>` |
 | `[T]`, `[T; N]` | `Array<T>` |
 | `std.buf.Buf<T>` | `Buffer` |
+| `napi.Buffer` | `Uint8Array` as a parameter, `Buffer` everywhere else |
+| `@derive(napi.Object)` struct | `export interface` with one property per field |
+| struct with `@derive(napi.Constructor)` / `@derive(napi.Method)` functions | `export declare class` |
 | `(A, B, ...)` | `[A, B, ...]`; empty tuple becomes `void` |
 | `napi.Value`, `std.ffi.CFn`, module-qualified/named unknown types | `unknown` |
 
@@ -94,7 +97,9 @@ export default wasmModule
 
 - `--const-enum`, `--runtime-string-enum`, and config equivalents are accepted and forwarded, but the current Blood export deriver only supports functions, so no enum declarations are emitted from Blood sources.
 - `--no-dts-header`, `--dts-header`, and `--dts` customize the root declaration output; `--no-root-dts` skips the root file while retaining WASM target declarations.
-- The source scanner recognizes simple `fn` signatures and generic `Option`/`Vec`; complex types, nested generics, classes, methods, and overloads are not currently derived. Unsupported runtime signatures are rejected by the Blood deriver before a declaration would be useful.
+- The source scanner recognizes `fn` signatures, `@derive(napi.Object)` structs, and classes assembled from `@derive(napi.Constructor)` and `@derive(napi.Method)` functions, across all source files of the package. Overloads, getters, setters and static members are not derived.
+- Class method names are inferred from function names. The generated registration uses the same rule, so the two agree; an addon that defines `napi_register_module_v1` by hand must register each method under the inferred name.
+- Interfaces are type-only: they appear in `index.d.ts` but not in the generated JavaScript loader.
 - Declarations are regenerated on every build from source; `dtsCache` is accepted as a compatibility option but the current implementation does not cache declaration output.
 
 ## Related
