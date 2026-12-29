@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import {
   collectBloodExports,
   resolveBloodPackage,
+  runtimeIdents,
   type BloodExport,
 } from './blood.ts'
 import { NAPI_BINDING_TARGET_EXPORT } from '../api/templates/binding-target.ts'
@@ -53,7 +54,30 @@ export async function renderDts(
   },
 ): Promise<string> {
   const lines: string[] = []
+  // Type-only declarations first, so everything below can refer to them.
   for (const entry of exports) {
+    if (entry.kind !== 'interface') continue
+    lines.push(`export interface ${entry.ident} {`)
+    for (const field of entry.fields ?? []) {
+      lines.push(`  ${field.name}${field.optional ? '?' : ''}: ${field.tsType}`)
+    }
+    lines.push('}')
+  }
+  for (const entry of exports) {
+    if (entry.kind === 'interface') continue
+    if (entry.kind === 'class') {
+      lines.push(`export declare class ${entry.ident} {`)
+      lines.push(
+        entry.hasConstructor
+          ? `  constructor(${entry.tsParams})`
+          : '  private constructor()',
+      )
+      for (const method of entry.methods ?? []) {
+        lines.push(`  ${method.name}(${method.tsParams}): ${method.tsReturn}`)
+      }
+      lines.push('}')
+      continue
+    }
     lines.push(
       `export declare function ${entry.ident}(${entry.tsParams}): ${entry.tsReturn}`,
     )
@@ -88,7 +112,7 @@ export async function generateTypeDef(
       blood.manifestText,
     )
   }
-  const exports = declaredExports.map((entry) => entry.ident)
+  const exports = runtimeIdents(declaredExports)
 
   let header = ''
   if (!options.noDtsHeader) {

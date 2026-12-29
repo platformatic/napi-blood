@@ -6,6 +6,7 @@ import {
   resolveBloodBinary,
   resolveBloodPackage,
   collectBloodExports,
+  runtimeIdents,
 } from '../utils/blood.ts'
 import {
   normalizeFallbackBinding,
@@ -13,6 +14,7 @@ import {
   type NapiConfig,
   type FallbackBindingConfig,
 } from '../utils/config.ts'
+import { syncRegistration } from '../utils/register.ts'
 import { WASI_ARTIFACT_METADATA_PREFIX } from '../utils/wasi-metadata.ts'
 import { fileExists, writeFileAtomic, serializeJson } from '../utils/misc.ts'
 import {
@@ -566,7 +568,16 @@ export async function buildProject(rawOptions: BuildOptions = {}) {
     blood.manifestDir,
     blood.manifestText,
   )
-  const idents = declaredExports.map((entry) => entry.ident)
+  const idents = runtimeIdents(declaredExports)
+  const registration = await syncRegistration(
+    blood.manifestDir,
+    blood.manifestText,
+    blood.packageName,
+    declaredExports,
+  )
+  if (options.verbose) {
+    console.log(`registration ${registration.status}: ${registration.path}`)
+  }
 
   const outputDir = options.outputDir ? resolve(cwd, options.outputDir) : cwd
   await mkdir(outputDir, { recursive: true })

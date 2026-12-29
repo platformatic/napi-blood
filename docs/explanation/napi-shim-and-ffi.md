@@ -15,12 +15,14 @@ The `blood_napi_*` helpers add conversions Blood can call ergonomically—for ex
 
 ## Why callback thunks use `@c_fn` and `@c_symbol`
 
-Node-API callbacks are C function pointers with the signature `napi_value (*)(napi_env, napi_callback_info)`. Blood's FFI model distinguishes `@c_fn`-annotated functions (which can be passed as C function pointers) from ordinary functions, and closures that need capabilities such as `napi.Napi` cannot simply be passed as direct function arguments. The runtime therefore uses the idiom:
+Node-API callbacks are C function pointers with the signature `napi_value (*)(napi_env, napi_callback_info)`. Blood's FFI model distinguishes `@c_fn`-annotated functions (which can be passed as C function pointers) from ordinary functions, and closures that need capabilities such as `napi.Napi` cannot simply be passed as direct function arguments. The registration that `napi-blood build` generates therefore uses the idiom:
 
 1. `@derive(napi.Export)` generates `Export_for_<fn>` with the Node-API callback signature.
 2. A `@c_fn("symbol")` thunk calls that generated wrapper.
 3. An `extern service NapiSymbols` with `@c_symbol("symbol") fn cb() -> std.ffi.CFn<fn(napi.Env, napi.CallbackInfo) -> napi.Value>` exposes a `CFn` pointer value.
-4. `napi_register_module_v1` passes that `CFn` to `blood_napi_create_function` and attaches the returned function to the exports object.
+4. `napi_register_module_v1` passes that `CFn` to `napi.define_function` (or `define_class` / `define_method`), which creates the function and attaches it to the exports object.
+
+Steps 2 to 4 are mechanical and identical for every export, which is why the CLI writes them to `napi_generated.blood` instead of asking for them by hand. They cannot live in the deriver itself: a derive expands next to one function, while the `NapiSymbols` service and `napi_register_module_v1` must list all of them.
 
 This keeps the unsafe ABI boundary in the runtime crate and out of user helper code, and it lets the addon pass capabilities (`needs { napi.Napi }`) through the generated wrapper.
 

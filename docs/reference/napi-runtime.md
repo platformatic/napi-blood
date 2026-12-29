@@ -21,7 +21,10 @@ The embedded `napi` Blood package (`napi/src/lib.blood` and `napi/napi_shim.c`) 
 - Callback argument access: `blood_napi_get_arg_count`, `blood_napi_get_arg` (implemented with `napi_get_cb_info`).
 - Arrays: `napi_get_array_length`, `napi_get_element`, `napi_create_array_with_length`, `napi_set_element`.
 - Type inspection: `napi_typeof`.
-- Error throwing: `blood_napi_throw_blood_error`.
+- Error throwing: `blood_napi_throw_blood_error`, `blood_napi_throw_error`.
+- Bytes: `blood_napi_get_bytes_len`, `blood_napi_copy_bytes`, `blood_napi_create_buffer`.
+- Objects: `blood_napi_value_kind`, `napi_create_object`, `napi_get_property_names`, `napi_get_property`.
+- Classes: `blood_napi_define_class`, `blood_napi_define_method`, `blood_napi_wrap`, `blood_napi_unwrap`, `blood_napi_is_finalize`, `blood_napi_finalize_handle`.
 
 The `napi/napi_shim.c` file implements all symbols with lazy lookup: `dlsym(RTLD_DEFAULT, name)` on non-Windows platforms, and `GetModuleHandleA`/`GetProcAddress` (falling back to `node.dll`) on Windows.
 
@@ -31,6 +34,7 @@ The `napi/napi_shim.c` file implements all symbols with lazy lookup: `dlsym(RTLD
 | --- | --- |
 | `check_args(env, info, want)` | Reads the callback argument count and compares it to `want` (`u64`). On mismatch throws `ERR_BLOOD` with message `Blood native function failed` and fails with `Error { status: -1 }`. |
 | `throw_blood_error(env)` | Calls `blood_napi_throw_blood_error`, which invokes `napi_throw_error(env, "ERR_BLOOD", "Blood native function failed")`. |
+| `throw_error(env, code, message)` | Throws a JavaScript `Error` with the given code and message. The first error thrown during a call wins, so throw before failing to replace the generic `ERR_BLOOD` error. |
 | `is_nullish(env, value)` | Returns `true` when `napi_typeof` reports `undefined` (0) or `null` (1). |
 | `put_null(env)` | Creates a JS `null` value via `napi_get_null`. |
 | `put_unit(env)` | Creates JS `undefined` via `napi_get_undefined`. |
@@ -53,6 +57,81 @@ The `napi/napi_shim.c` file implements all symbols with lazy lookup: `dlsym(RTLD
 - `str` first queries length with `napi_get_value_string_utf8(..., null, 0, &len)`, allocates `len + 1` bytes, copies the UTF-8 bytes, and validates them with `std.text.from_utf8_slice`. Invalid UTF-8 fails with `status: -2`.
 - Creation: `i64` uses `napi_create_int64`; `i32` uses `napi_create_int32`; `u32` uses `napi_create_uint32`; `f64`/`f32` use `napi_create_double`; `i8`/`i16` widen to `i32`, `u8`/`u16` widen to `u32`, and `u64` passes through `f64` (`value.to_f64()`). JavaScript receives these as numbers, not BigInt.
 
+## Buffers
+
+`napi.Buffer` is `pub struct Buffer { pub data: Vec<u8> }` with `Buffer.new()`, `Buffer.from_vec(move data)`, `Buffer.from_slice(bytes)`, `Buffer.into_vec(move b)`, `Buffer.len(b)` and `Buffer.is_empty(b)`.
+
+| Function | Behaviour |
+| --- | --- |
+| `get_bytes_value(env, value)` | Copies the bytes of a `Buffer`, `TypedArray`, `DataView` or `ArrayBuffer` into a `Vec<u8>`. A typed array contributes its raw bytes in platform byte order. Any other value fails with `status: 1`. |
+| `put_bytes(env, bytes)` | Creates a Node.js `Buffer` holding a copy of a `[u8]` slice (`napi_create_buffer_copy`). |
+| `get_buffer_value(env, value)`, `get_buffer(env, info, index)`, `put_buffer(env, value)` | The same for `napi.Buffer`. |
+| `get_option_buffer(env, info, index)`, `put_option_buffer(env, value)` | `null`/`undefined` map to `Option.None`; `Option.None` is written as `null`. |
+
+## JavaScript values as data: `napi.JsValue`
+
+Blood traits cannot use services, so a trait method cannot call Node-API. Structured values therefore cross in two steps: the runtime copies between the engine and a `napi.JsValue`, and the pure `napi.Object` trait converts between a `JsValue` and a Blood type.
+
+```blood
+pub enum JsValue {
+    Undefined, Null,
+    Bool { value: bool }, Number { value: f64 }, Str { value: str },
+    Bytes { value: Vec<u8> }, Array { items: Vec<JsValue> }, Object { props: JsProps },
+}
+pub struct JsProp { pub key: str, pub value: JsValue }
+pub struct JsProps { pub items: Vec<JsProp> }
+```
+
+| Function | Behaviour |
+| --- | --- |
+| `get_js_value(env, value)` | Copies a JavaScript value into a `JsValue`. Objects contribute their enumerable string-keyed properties. Functions, symbols, bigints and externals become `Undefined`. Nesting deeper than `MAX_JS_DEPTH` (64), which includes cyclic values, fails with `status: -4`. |
+| `put_js_value(env, value)` | Creates the JavaScript value. Properties whose value is `Undefined` are left out of the object. |
+| `JsProps.new()`, `.len()`, `.push(key, move value)`, `.take(key)`, `.into_object()`, `JsProps.from_value(move v)` | Build and take apart objects. `take` removes a property and returns `Undefined` when it is absent; `from_value` fails with `status: -3` for a non-object. |
+
+## `napi.Object`
+
+```blood
+pub trait Object {
+    fn to_js(x: Self) -> JsValue;
+    fn from_js(move v: JsValue) -> Self from {} fails { Error };
+}
+```
+
+The runtime implements `Object` for `i8`–`i64`, `u8`–`u64`, `f32`, `f64`, `bool`, `str`, `napi.Buffer`, `napi.JsValue`, `Option<T: Object>` and `Vec<T: Object>`.
+
+- Integer types accept only JavaScript numbers that are integers within the type's range (`status: -1` otherwise). A value of the wrong kind fails with `status: -3`.
+- `Option<T>` reads `null` and `undefined` as `Option.None` and writes `Option.None` as `null`.
+- `napi.JsValue` converts to itself, for fields and parameters that can hold any JavaScript value.
+
+`@derive(napi.Object)` on a non-generic struct implements the trait: `to_js` writes one property per field, named after the field, and `from_js` reads each field's property. A missing property converts from `Undefined`, so it is `Option.None` for an `Option` field and a failure for any other; unknown properties are ignored. The deriver refuses enums, functions and generic structs.
+
+`get_object<T: Object>(env, info, index)` and `put_object<T: Object>(env, value)` combine the two steps.
+
+## Classes
+
+| Function | Behaviour |
+| --- | --- |
+| `define_class(env, name, ctor)` | Calls `napi_define_class` with a `Constructor_for_<fn>` callback and returns the class. |
+| `define_method(env, class_value, name, cb)` | Adds a `Method_for_<fn>` callback to the class prototype. |
+| `create_function(env, name, cb)`, `define_function(env, object, name, cb)` | Create a function, and create one and attach it as `object[name]`. |
+| `set_property(env, object, name, value)` | Sets `object[name] = value`; exports a class or adds a static member. |
+| `class_wrap<T>(env, info, move value)` | Moves `value` into a `std.hot` box, attaches the box handle to `this` with `napi_wrap`, and returns `this`. Throws `ERR_BLOOD_INSTANCES` when all `MAX_LIVE_INSTANCES` (65,535) slots are in use and `ERR_BLOOD_CONSTRUCT` when called without `new`. |
+| `class_handle(env, info)` | The box handle attached to `this` (`napi_unwrap`). |
+| `class_take<T>(raw)`, `class_put<T>(raw, move value)` | Take the instance value out of its box for one call and put it back. `class_take` fails with `status: -5` when the handle does not belong to a `T` or the instance is already taken. |
+| `is_finalize(env)`, `class_drop<T>(info)` | Used by generated constructors; see below. |
+
+`T` must be `std.Storable`. The handle is typed, so a method called on an instance of another class fails instead of misreading memory.
+
+### Finalization
+
+Blood cannot export a function with the Node-API finalizer signature per class. Instead the shim calls the class's constructor callback again when an instance is garbage collected, passing a sentinel `env` and the handle in place of the callback info. Generated constructors start with `if napi.is_finalize(env) { napi.class_drop<T>(info); return napi.Value.null() }`. The sentinel `env` must not be passed to any Node-API call.
+
+## Traps
+
+Every callback created through `blood_napi_create_function`, `define_method` or `define_class` runs through a trampoline in the shim. A Blood entry point that traps returns zero to C, which JavaScript would otherwise see as `undefined`; the trampoline checks `blood_last_trap_code()` after the call and throws an `Error` with code `ERR_BLOOD_TRAP` and the trap message. The check is compiled out on WebAssembly targets, where a trap is a WebAssembly trap. The `data` argument of `blood_napi_create_function` is ignored, because the trampoline uses that slot for the callback.
+
+A raw extern op with a `mut result: Value` parameter traps if the handle is still null when the call returns, so a failing Node-API call can surface as `ERR_BLOOD_TRAP` rather than `ERR_BLOOD`.
+
 ## `@derive(napi.Export)`
 
 The deriver `derive_napi` is registered for the `Export` trait (`napi.Export`). It accepts only functions and generates a wrapper named `Export_for_<fn>` with the signature:
@@ -73,13 +152,28 @@ The deriver refuses:
 
 - non-function targets: `only a function derives \`napi.Export\``,
 - `mut` (in-out) parameters: `exported functions cannot take \`mut\` parameters`,
-- unsupported scalar/nested types with `unsupported numeric type for @derive(napi.Export)`, `unsupported nested type for @derive(napi.Export)`, `unsupported parameter type for @derive(napi.Export)`, or `unsupported return type for @derive(napi.Export)`.
+- a `()` parameter: ``unsupported parameter type `()` ``.
 
-Supported shapes are scalars (`i8`–`f64`, `u8`–`u64`, `f32`, `f64`), `bool`, `str`, `()`, `Option<T>`, and `Vec<T>` where `T` is one of those scalar/string types. Nested generics such as `Option<Vec<i64>>` or `Vec<Option<i64>>` are not supported.
+Each parameter and the return type is converted by the first helper that applies:
+
+1. scalars, `bool` and `str`, alone or in one `Option` or `Vec`: the `get_<ty>` / `get_option_<ty>` / `get_vec_<ty>` helpers above, which read straight from Node-API;
+2. `napi.Buffer` and `Option<napi.Buffer>`: `get_buffer` / `get_option_buffer`;
+3. every other type: `get_object` / `put_object`, so the type must implement `napi.Object`. This covers derived structs and nested generics such as `Option<Vec<i64>>`, `Vec<Point>` or `Vec<napi.Buffer>`. A type without an impl is a compile error at the derive site: ``no impl of `napi.Object` for `<type>` ``.
+
+A `()` return uses `put_unit`. A parameter declared `move` receives its argument by move.
+
+## `@derive(napi.Constructor)` and `@derive(napi.Method)`
+
+Both derive from the same wrapper as `napi.Export` and convert arguments the same way.
+
+- `@derive(napi.Constructor)` generates `Constructor_for_<fn>`. The function must return a named type, the class struct. The wrapper handles finalization first, then converts the arguments, calls the function and passes the result to `class_wrap`. It refuses other return types with `a constructor must return the class struct`.
+- `@derive(napi.Method)` generates `Method_for_<fn>`. The first parameter is the instance and may be read-only or `mut`; the remaining parameters are the JavaScript arguments, and `check_args` expects only those. The wrapper converts the arguments, takes the instance with `class_handle` and `class_take`, calls the function, and puts the instance back in a `defer`, so it is returned even when the function fails. It refuses a missing or non-struct first parameter, and one taken by `move`.
+
+Wrapper names use the last segment of the function name: `fn Counter.add` generates `Method_for_add`.
 
 ## TypeScript declaration mapping
 
-`src/utils/blood.ts` parses `@derive(napi.Export)` functions from Blood source and converts signatures to TypeScript declarations:
+`src/utils/blood.ts` parses `@derive(napi.Export)`, `@derive(napi.Constructor)` and `@derive(napi.Method)` functions and `@derive(napi.Object)` structs from Blood source and converts them to TypeScript declarations:
 
 | Blood type | TypeScript type |
 | --- | --- |
@@ -92,8 +186,13 @@ Supported shapes are scalars (`i8`–`f64`, `u8`–`u64`, `f32`, `f64`), `bool`,
 | `Vec<T>`, `std.Vec<T>` | `Array<T>` |
 | `[T]`, `[T; N]` | `Array<T>` |
 | `std.buf.Buf<T>` | `Buffer` |
+| `napi.Buffer` | `Uint8Array` as a direct parameter (or `Option` parameter); `Buffer` in returns, struct fields and `Vec` elements |
+| a `@derive(napi.Object)` struct | `export interface <Name>`; `Option` fields are optional (`name?: T \| null`) |
+| a class struct | `export declare class <Name>` with its constructor and methods; `private constructor()` when no constructor is derived |
 | `(A, B, ...)` | `[A, B, ...]` |
-| `napi.Value`, `std.ffi.CFn`, unknown/named types | `unknown` |
+| `napi.Value`, `napi.JsValue`, `std.ffi.CFn`, unknown/named types | `unknown` |
+
+A method's JavaScript name is the function name without its `<class_in_snake_case>_` prefix (`counter_add` on `Counter` is `add`), or the last segment of a dotted name (`Counter.add`). A namespace prefix on a type (`demo.Point`) is ignored when matching it to a declared interface or class.
 
 The runtime wrapper requires the declared argument count; the `?` emitted for `Option` parameters is a TypeScript convenience and does not make omitted trailing arguments bypass `check_args`.
 

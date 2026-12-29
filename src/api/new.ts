@@ -24,7 +24,12 @@ import {
   restrictWasiNodeEngine,
   SUPPORTED_NAPI_VERSIONS,
 } from '../utils/version.ts'
-import { sanitizeBloodPackageName } from '../utils/blood.ts'
+import {
+  collectBloodExports,
+  resolveBloodPackage,
+  sanitizeBloodPackageName,
+} from '../utils/blood.ts'
+import { syncRegistration } from '../utils/register.ts'
 
 const debug = debugFactory('new')
 
@@ -150,24 +155,6 @@ function generateBloodSource(options: {
 
 @derive(napi.Export)
 pub fn add(a: i64, b: i64) -> i64 needs { napi.Napi } { a + b }
-
-@c_fn("blood_napi_cb_add")
-fn blood_napi_cb_add(env: napi.Env, info: napi.CallbackInfo) -> napi.Value needs { napi.Napi } {
-    Export_for_add(env, info)
-}
-
-pub extern service NapiSymbols {
-    @c_symbol("blood_napi_cb_add")
-    fn cb_add() -> std.ffi.CFn<fn(napi.Env, napi.CallbackInfo) -> napi.Value>;
-}
-
-@export("napi_register_module_v1")
-pub fn register(env: napi.Env, exports: napi.Value) -> napi.Value needs { napi.Napi, NapiSymbols } {
-    let f1 = napi.Value.null()
-    let _ = napi.Napi.blood_napi_create_function(env, "add", NapiSymbols.cb_add(), Option.None, mut f1)
-    let _ = napi.Napi.blood_napi_set_named_property(env, exports, "add", f1)
-    exports
-}
 
 @export("node_api_module_get_api_version_v1")
 pub fn api_version() -> i32 { ${options.minNodeApiVersion} }
@@ -555,6 +542,15 @@ export async function newProject(userOptions: RawNewOptions) {
         packageName,
         minNodeApiVersion: options.minNodeApiVersion!,
       }),
+    )
+    // The registration `napi-blood build` keeps up to date, written here so a
+    // plain `blood build` works on a fresh project too.
+    const bloodPackage = await resolveBloodPackage(projectPath)
+    await syncRegistration(
+      bloodPackage.manifestDir,
+      bloodPackage.manifestText,
+      bloodPackage.packageName,
+      await collectBloodExports(bloodPackage.manifestDir, bloodPackage.manifestText),
     )
     if (existsSync(NAPI_CRATE_DIR)) {
       await copyDirectory(NAPI_CRATE_DIR, join(projectPath, 'napi'))

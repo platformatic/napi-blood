@@ -27,10 +27,17 @@ Example setup steps:
   with:
     node-version: 24
     cache: npm
+- name: Install Blood
+  run: |
+    curl -fsSL -o "$RUNNER_TEMP/install-blood.sh" https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+    sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.25
+    echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 - run: npm ci
 ```
 
-Install Blood and make sure `blood --version` and `napi-blood --version` succeed before the build steps.
+Pin the Blood version: the language is pre-alpha and releases change it. Make sure `blood --version` and `napi-blood --version` succeed before the build steps.
+
+Build with `napi-blood build`, not `blood build`, so the registration in `src/napi_generated.blood` matches the source. A plain `blood build` compiles whatever registration is committed.
 
 ## 3. Build each target separately
 

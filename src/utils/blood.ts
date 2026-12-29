@@ -10,13 +10,60 @@ export interface BloodParam {
   type: string
 }
 
+export interface BloodField {
+  name: string
+  type: string
+  tsType: string
+  optional: boolean
+}
+
+export interface BloodMethod {
+  /** JavaScript method name. */
+  name: string
+  /** Blood function name. */
+  ident: string
+  /** Namespace of the source file that declares the function. */
+  namespace?: string
+  params: BloodParam[]
+  returnType: string
+  tsParams: string
+  tsReturn: string
+}
+
+export type BloodExportKind = 'function' | 'class' | 'interface'
+
 export interface BloodExport {
+  /**
+   * `function`: a `@derive(napi.Export)` function.
+   * `class`: a struct with `@derive(napi.Constructor)` / `@derive(napi.Method)` functions.
+   * `interface`: a `@derive(napi.Object)` struct; it only exists in the type declarations.
+   */
+  kind: BloodExportKind
   name: string
   ident: string
   params: BloodParam[]
   returnType: string
   tsParams: string
   tsReturn: string
+  /** `interface` only. */
+  fields?: BloodField[]
+  /** `class` only: whether a `@derive(napi.Constructor)` function was found. */
+  hasConstructor?: boolean
+  /** `class` only: Blood name of the constructor function. */
+  constructorIdent?: string
+  /** `class` only: namespace of the file that declares the constructor. */
+  constructorNamespace?: string
+  /** `function` only: namespace of the source file that declares it. */
+  namespace?: string
+  /** `class` only. */
+  methods?: BloodMethod[]
+}
+
+/** The names a native binding exports at runtime: functions and classes. */
+export function runtimeIdents(exports: BloodExport[]): string[] {
+  return exports
+    .filter((entry) => entry.kind !== 'interface')
+    .map((entry) => entry.ident)
 }
 
 export interface ResolvedBloodPackage {
@@ -107,7 +154,10 @@ export async function resolveBloodPackage(
         let hasExport = false
         for (const file of sources) {
           const text = stripBloodComments(await readFile(file, 'utf8'))
-          if (/@derive\s*\(/.test(text) && /\bnapi\.Export\b/.test(text)) {
+          if (
+            /@derive\s*\(/.test(text) &&
+            /\bnapi\.(Export|Constructor|Method|Object)\b/.test(text)
+          ) {
             hasExport = true
             break
           }
@@ -144,6 +194,9 @@ async function readResolvedPackage(
     manifestText,
   }
 }
+
+/** The registration source `napi-blood build` writes next to the addon's own. */
+export const GENERATED_REGISTRATION_FILE = 'napi_generated.blood'
 
 const SKIPPED_SOURCE_DIRS = new Set([
   'node_modules',
@@ -187,6 +240,7 @@ export async function findBloodSourceFiles(
         await visit(join(dir, entry.name), false)
       } else if (entry.isFile() && entry.name.endsWith('.blood')) {
         if (entry.name.endsWith('_tests.blood')) continue
+        if (entry.name === GENERATED_REGISTRATION_FILE) continue
         results.push(join(dir, entry.name))
       }
     }
@@ -385,13 +439,36 @@ function readReturnType(source: string, index: number): { type: string; end: num
   return { type: source.slice(start, i).trim(), end: i }
 }
 
-export function bloodTypeToTs(rawType: string, isReturn = false): string {
+export interface BloodTypeContext {
+  /** Names of `@derive(napi.Object)` structs and classes declared by the addon. */
+  known?: ReadonlySet<string>
+  /**
+   * Where the type appears. A `napi.Buffer` parameter accepts any byte
+   * container, so it is typed `Uint8Array`; everywhere else it is a `Buffer`.
+   */
+  position?: 'param' | 'return' | 'field'
+}
+
+function stripNamespace(compact: string): string {
+  return compact.replace(/^(?:[a-z_][a-zA-Z0-9_]*\.)+(?=[A-Z])/, '')
+}
+
+export function bloodTypeToTs(
+  rawType: string,
+  isReturn = false,
+  context: BloodTypeContext = {},
+): string {
+  const position = context.position ?? (isReturn ? 'return' : 'param')
+  const nested = (inner: string, innerPosition = position) =>
+    bloodTypeToTs(inner, innerPosition === 'return', {
+      known: context.known,
+      position: innerPosition,
+    })
   const type = rawType.trim()
   if (!type || type === '()' || type === 'Unit' || type === 'unit') {
     return 'void'
   }
   const compact = type.replace(/\s+/g, '')
-  const withoutModule = compact.replace(/^[a-zA-Z_][a-zA-Z0-9_]*\.(?=[A-Z])/, '')
   if (compact === 'bool' || compact === 'Bool') return 'boolean'
   if (compact === 'str' || compact === 'Str' || compact === 'std.text.Str' || compact === 'String') {
     return 'string'
@@ -405,19 +482,22 @@ export function bloodTypeToTs(rawType: string, isReturn = false): string {
   if (compact === 'Value' || compact === 'napi.Value' || compact === 'std.ffi.CFn') {
     return 'unknown'
   }
-  if (compact.startsWith('Option<') && compact.endsWith('>')) {
-    const inner = compact.slice('Option<'.length, -1)
-    const ts = bloodTypeToTs(inner, isReturn)
-    if (isReturn) return `${ts} | null`
-    return `${ts} | null | undefined`
+  for (const prefix of ['Option<', 'std.Option<']) {
+    if (compact.startsWith(prefix) && compact.endsWith('>')) {
+      const ts = nested(compact.slice(prefix.length, -1))
+      if (position === 'param') return `${ts} | null | undefined`
+      return `${ts} | null`
+    }
   }
-  if (compact.startsWith('Vec<') && compact.endsWith('>')) {
-    const inner = compact.slice('Vec<'.length, -1)
-    return `Array<${bloodTypeToTs(inner)}>`
+  for (const prefix of ['Vec<', 'std.Vec<']) {
+    if (compact.startsWith(prefix) && compact.endsWith('>')) {
+      // Elements convert through `napi.Object`, which only reads real Buffers.
+      const elementPosition = position === 'param' ? 'field' : position
+      return `Array<${nested(compact.slice(prefix.length, -1), elementPosition)}>`
+    }
   }
-  if (compact.startsWith('std.Vec<') && compact.endsWith('>')) {
-    const inner = compact.slice('std.Vec<'.length, -1)
-    return `Array<${bloodTypeToTs(inner)}>`
+  if (compact === 'napi.Buffer' || compact === 'Buffer') {
+    return position === 'param' ? 'Uint8Array' : 'Buffer'
   }
   if (
     compact === 'Buf' ||
@@ -430,16 +510,17 @@ export function bloodTypeToTs(rawType: string, isReturn = false): string {
     let inner = compact.slice(1, -1)
     const semi = findTopLevelChar(inner, ';')
     if (semi !== -1) inner = inner.slice(0, semi)
-    return `Array<${bloodTypeToTs(inner)}>`
+    return `Array<${nested(inner)}>`
   }
   if (compact.startsWith('(') && compact.endsWith(')')) {
     const items = splitTopLevel(compact.slice(1, -1)).filter(
       (part) => part.trim().length > 0,
     )
     if (items.length === 0) return 'void'
-    return `[${items.map((item) => bloodTypeToTs(item)).join(', ')}]`
+    return `[${items.map((item) => nested(item)).join(', ')}]`
   }
-  if (withoutModule.startsWith('napi.')) return 'unknown'
+  const bare = stripNamespace(compact)
+  if (context.known?.has(bare)) return bare
   return 'unknown'
 }
 
@@ -454,7 +535,16 @@ function findTopLevelChar(input: string, target: string): number {
   return -1
 }
 
-function parseFunctionAt(source: string, index: number): BloodExport | undefined {
+interface ParsedFunction {
+  /** Full name as written, e.g. `add` or `Counter.add`. */
+  name: string
+  params: BloodParam[]
+  /** The first parameter is declared `mut`. */
+  firstIsMut: boolean
+  returnType: string
+}
+
+function parseFunctionAt(source: string, index: number): ParsedFunction | undefined {
   let i = index
   while (i < source.length && /\s/.test(source[i])) i++
   if (source.startsWith('pub', i) && /\bpub\b/.test(source.slice(i, i + 4))) {
@@ -466,7 +556,9 @@ function parseFunctionAt(source: string, index: number): BloodExport | undefined
   }
   i += 2
   while (i < source.length && /\s/.test(source[i])) i++
-  const nameMatch = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(source.slice(i))
+  const nameMatch = /^([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)/.exec(
+    source.slice(i),
+  )
   if (!nameMatch) return undefined
   const name = nameMatch[1]
   i += name.length
@@ -490,40 +582,208 @@ function parseFunctionAt(source: string, index: number): BloodExport | undefined
   if (close === -1) return undefined
   const paramsText = source.slice(i + 1, close)
   const params: BloodParam[] = []
+  let firstIsMut = false
   if (paramsText.trim().length > 0) {
     for (const partRaw of splitTopLevel(paramsText)) {
       let part = partRaw.trim()
       if (!part) continue
-      part = part.replace(/^mut\s+/, '')
+      const isMut = /^mut\s+/.test(part)
+      part = part.replace(/^(?:mut|move)\s+/, '')
       const colon = findTopLevelChar(part, ':')
       if (colon === -1) continue
-      const paramName = part.slice(0, colon).trim().replace(/^mut\s+/, '')
+      const paramName = part.slice(0, colon).trim()
       const paramType = part.slice(colon + 1).trim()
       if (!paramName || !paramType) continue
+      if (params.length === 0) firstIsMut = isMut
       params.push({ name: paramName, type: paramType })
     }
   }
   const returnInfo = readReturnType(source, close + 1)
-  const returnType = returnInfo.type || '()'
-  const tsParts = params.map((param) => {
-    const tsType = bloodTypeToTs(param.type)
-    const optional =
-      /^Option<.*>$/.test(param.type.replace(/\s+/g, '')) ? '?' : ''
-    return `${param.name}${optional}: ${tsType}`
-  })
-  const tsReturn = returnType === '()' || returnType === '' ? 'void' : bloodTypeToTs(returnType, true)
-  return {
-    name,
-    ident: name,
-    params,
-    returnType,
-    tsParams: tsParts.join(', '),
-    tsReturn,
+  return { name, params, firstIsMut, returnType: returnInfo.type || '()' }
+}
+
+function findMatchingBrace(source: string, openIndex: number): number {
+  let depth = 0
+  let inString = false
+  let quote = ''
+  for (let i = openIndex; i < source.length; i++) {
+    const ch = source[i]
+    if (inString) {
+      if (ch === '\\') i += 1
+      else if (ch === quote) inString = false
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      inString = true
+      quote = ch
+      continue
+    }
+    if (ch === '{') depth += 1
+    else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) return i
+    }
   }
+  return -1
+}
+
+interface ParsedStruct {
+  name: string
+  fields: BloodParam[]
+}
+
+function parseStructAt(source: string, index: number): ParsedStruct | undefined {
+  const head = /^\s*(?:pub\s+|priv\s+)?(?:linear\s+)?struct\s+([A-Za-z_][A-Za-z0-9_]*)\s*/.exec(
+    source.slice(index),
+  )
+  if (!head) return undefined
+  const open = index + head[0].length
+  if (source[open] !== '{') return undefined
+  const close = findMatchingBrace(source, open)
+  if (close === -1) return undefined
+  // Fields are separated by commas or by line breaks.
+  const body = source.slice(open + 1, close)
+  const fields: BloodParam[] = []
+  for (const line of splitTopLevel(body, '\n')) {
+    for (const partRaw of splitTopLevel(line)) {
+      let part = partRaw.trim()
+      if (!part) continue
+      part = part.slice(skipAttributes(part, 0)).trim()
+      part = part.replace(/^(?:pub|priv)\s+/, '')
+      const colon = findTopLevelChar(part, ':')
+      if (colon === -1) continue
+      const fieldName = part.slice(0, colon).trim()
+      let fieldType = part.slice(colon + 1).trim()
+      const defaultAt = findTopLevelChar(fieldType, '=')
+      if (defaultAt !== -1) fieldType = fieldType.slice(0, defaultAt).trim()
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(fieldName) || !fieldType) continue
+      fields.push({ name: fieldName, type: fieldType })
+    }
+  }
+  return { name: head[1], fields }
+}
+
+function isOptionType(type: string): boolean {
+  return /^(?:std\.)?Option<.*>$/.test(type.replace(/\s+/g, ''))
+}
+
+function snakeCase(name: string): string {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase()
+}
+
+/**
+ * The JavaScript name of a method: `Counter.add` and `counter_add` are both
+ * `add` on class `Counter`; any other function keeps its own name.
+ */
+export function methodJsName(fnName: string, className: string): string {
+  const last = fnName.split('.').pop() ?? fnName
+  if (fnName.includes('.')) return last
+  const prefix = `${snakeCase(className)}_`
+  if (last.startsWith(prefix) && last.length > prefix.length) {
+    return last.slice(prefix.length)
+  }
+  return last
+}
+
+function classNameOf(type: string): string | undefined {
+  const bare = stripNamespace(type.replace(/\s+/g, ''))
+  return /^[A-Z][A-Za-z0-9_]*$/.test(bare) ? bare : undefined
+}
+
+function renderParams(params: BloodParam[], known: ReadonlySet<string>): string {
+  return params
+    .map((param) => {
+      const tsType = bloodTypeToTs(param.type, false, { known, position: 'param' })
+      return `${param.name}${isOptionType(param.type) ? '?' : ''}: ${tsType}`
+    })
+    .join(', ')
+}
+
+function renderReturn(returnType: string, known: ReadonlySet<string>): string {
+  if (returnType === '()' || returnType === '') return 'void'
+  return bloodTypeToTs(returnType, true, { known, position: 'return' })
+}
+
+/**
+ * Fills in the TypeScript text of every entry. Types that name a
+ * `@derive(napi.Object)` struct or a class of the same addon resolve to it, so
+ * this runs again once the entries of all source files are known.
+ */
+export function resolveBloodExportTypes(exports: BloodExport[]): BloodExport[] {
+  const known = new Set(
+    exports.filter((entry) => entry.kind !== 'function').map((entry) => entry.ident),
+  )
+  for (const entry of exports) {
+    if (entry.kind === 'interface') {
+      for (const field of entry.fields ?? []) {
+        field.tsType = bloodTypeToTs(field.type, false, { known, position: 'field' })
+      }
+      continue
+    }
+    entry.tsParams = renderParams(entry.params, known)
+    entry.tsReturn =
+      entry.kind === 'class' ? entry.ident : renderReturn(entry.returnType, known)
+    for (const method of entry.methods ?? []) {
+      method.tsParams = renderParams(method.params, known)
+      method.tsReturn = renderReturn(method.returnType, known)
+    }
+  }
+  return exports
+}
+
+function classEntry(exports: BloodExport[], name: string): BloodExport {
+  let entry = exports.find((item) => item.kind === 'class' && item.ident === name)
+  if (!entry) {
+    entry = {
+      kind: 'class',
+      name,
+      ident: name,
+      params: [],
+      returnType: name,
+      tsParams: '',
+      tsReturn: name,
+      hasConstructor: false,
+      methods: [],
+    }
+    exports.push(entry)
+  }
+  return entry
+}
+
+/** Merges `incoming` into `exports`, joining the parts of a class found apart. */
+function mergeBloodExports(exports: BloodExport[], incoming: BloodExport[]) {
+  for (const entry of incoming) {
+    if (entry.kind === 'class') {
+      const target = classEntry(exports, entry.ident)
+      if (entry.hasConstructor && !target.hasConstructor) {
+        target.hasConstructor = true
+        target.params = entry.params
+        target.constructorIdent = entry.constructorIdent
+        target.constructorNamespace = entry.constructorNamespace
+      }
+      for (const method of entry.methods ?? []) {
+        if (!target.methods!.some((item) => item.name === method.name)) {
+          target.methods!.push(method)
+        }
+      }
+      continue
+    }
+    if (exports.some((item) => item.ident === entry.ident)) continue
+    exports.push(entry)
+  }
+}
+
+/** The `namespace` a source file declares, if any. Expects comments stripped. */
+export function parseBloodNamespace(stripped: string): string | undefined {
+  return /^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)/m.exec(stripped)?.[1]
 }
 
 export function parseBloodExportsFromSource(source: string): BloodExport[] {
   const stripped = stripBloodComments(source)
+  const namespace = parseBloodNamespace(stripped)
   const exports: BloodExport[] = []
   const deriveRe = /@derive\s*\(/g
   let match: RegExpExecArray | null
@@ -532,16 +792,88 @@ export function parseBloodExportsFromSource(source: string): BloodExport[] {
     const close = findMatchingParen(stripped, open)
     if (close === -1) continue
     const args = stripped.slice(open + 1, close)
+    deriveRe.lastIndex = close + 1
     const isExport =
       /\bnapi\.Export\b/.test(args) ||
       /(?:^|[,(\s])Export(?:\s*[,)]|$)/.test(args)
-    deriveRe.lastIndex = close + 1
-    if (!isExport) continue
-    const fnStart = skipAttributes(stripped, close + 1)
-    const parsed = parseFunctionAt(stripped, fnStart)
-    if (parsed) exports.push(parsed)
+    const isConstructor = /\bnapi\.Constructor\b/.test(args)
+    const isMethod = /\bnapi\.Method\b/.test(args)
+    const isObject = /\bnapi\.Object\b/.test(args)
+    if (!isExport && !isConstructor && !isMethod && !isObject) continue
+    const itemStart = skipAttributes(stripped, close + 1)
+
+    if (isObject) {
+      const parsed = parseStructAt(stripped, itemStart)
+      if (!parsed) continue
+      mergeBloodExports(exports, [
+        {
+          kind: 'interface',
+          name: parsed.name,
+          ident: parsed.name,
+          params: [],
+          returnType: parsed.name,
+          tsParams: '',
+          tsReturn: parsed.name,
+          fields: parsed.fields.map((field) => ({
+            name: field.name,
+            type: field.type,
+            tsType: '',
+            optional: isOptionType(field.type),
+          })),
+        },
+      ])
+      continue
+    }
+
+    const parsed = parseFunctionAt(stripped, itemStart)
+    if (!parsed) continue
+    if (isConstructor) {
+      const className = classNameOf(parsed.returnType)
+      if (!className) continue
+      const entry = classEntry(exports, className)
+      if (!entry.hasConstructor) {
+        entry.hasConstructor = true
+        entry.params = parsed.params
+        entry.constructorIdent = parsed.name
+        entry.constructorNamespace = namespace
+      }
+      continue
+    }
+    if (isMethod) {
+      const className = parsed.params.length
+        ? classNameOf(parsed.params[0].type)
+        : undefined
+      if (!className) continue
+      const entry = classEntry(exports, className)
+      const jsName = methodJsName(parsed.name, className)
+      if (!entry.methods!.some((item) => item.name === jsName)) {
+        entry.methods!.push({
+          name: jsName,
+          ident: parsed.name,
+          namespace,
+          params: parsed.params.slice(1),
+          returnType: parsed.returnType,
+          tsParams: '',
+          tsReturn: '',
+        })
+      }
+      continue
+    }
+    const ident = parsed.name.split('.').pop() ?? parsed.name
+    mergeBloodExports(exports, [
+      {
+        kind: 'function',
+        name: ident,
+        ident,
+        namespace,
+        params: parsed.params,
+        returnType: parsed.returnType,
+        tsParams: '',
+        tsReturn: '',
+      },
+    ])
   }
-  return exports
+  return resolveBloodExportTypes(exports)
 }
 
 export async function collectBloodExports(
@@ -550,16 +882,11 @@ export async function collectBloodExports(
 ): Promise<BloodExport[]> {
   const files = await findBloodSourceFiles(manifestDir, manifestText)
   const exports: BloodExport[] = []
-  const seen = new Set<string>()
   for (const file of files) {
     const source = await readFile(file, 'utf8')
-    for (const entry of parseBloodExportsFromSource(source)) {
-      if (seen.has(entry.ident)) continue
-      seen.add(entry.ident)
-      exports.push(entry)
-    }
+    mergeBloodExports(exports, parseBloodExportsFromSource(source))
   }
-  return exports
+  return resolveBloodExportTypes(exports)
 }
 
 export function resolveBloodBinary(): string {

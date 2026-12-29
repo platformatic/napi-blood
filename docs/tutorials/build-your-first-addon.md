@@ -28,7 +28,7 @@ ls
 
 You should see `package.json`, `package.blood`, `workspace.blood`, `src/lib.blood`, `napi/`, `index.js`, and `index.d.ts`.
 
-The scaffold contains one exported function, `add(a: i64, b: i64) -> i64`, in `src/lib.blood`.
+The scaffold contains one exported function, `add(a: i64, b: i64) -> i64`, in `src/lib.blood`. Next to it, `src/napi_generated.blood` registers the exports with Node.js; `napi-blood build` rewrites it, so leave it alone.
 
 ## 2. Check the Blood package
 

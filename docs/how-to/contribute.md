@@ -6,7 +6,7 @@ This guide shows how to set up a development checkout, run the tests, and make c
 
 - Node.js 22.13+ or 23.5+ (Node 24 recommended; this repository's CI runs Node 22 and 24).
 - npm 10+.
-- A Blood compiler (`blood`) on `PATH` when working on the Blood `napi/` runtime crate or running end-to-end builds. Set `BLOOD_BIN` to override the binary location.
+- A Blood compiler (`blood`) on `PATH` when working on the Blood `napi/` runtime crate or running end-to-end builds. Set `BLOOD_BIN` to override the binary location. Without it, `npm test` skips the end-to-end tests in `tests/e2e.spec.ts`; CI installs the version pinned as `BLOOD_VERSION` in `.github/workflows/ci.yml` and fails when `blood` is missing.
 - `clang`/a C toolchain for building native artifacts in end-to-end checks.
 - Git.
 
