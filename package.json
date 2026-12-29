@@ -1,6 +1,6 @@
 {
   "name": "napi-blood",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Node-API native addon tooling for the Blood programming language, modeled on napi-rs",
   "type": "module",
   "license": "MIT",
