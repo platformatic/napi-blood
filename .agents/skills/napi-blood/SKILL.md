@@ -1,6 +1,6 @@
 ---
 name: napi-blood
-description: "Build, package, and publish Blood Node-API addons, or work on the napi-blood CLI. Use when a task mentions napi-blood, a package.blood addon, @derive(napi.Export), napi_register_module_v1, napi.CFn thunks, platform-specific npm packages, napi-blood build/artifacts/create-npm-dirs/pre-publish/rename/universalize, or prebuilt .node/.wasm addon distribution. Load the `blood` skill as well when editing Blood source or runtime code."
+description: "Build, package, and publish Blood Node-API addons, or work on the napi-blood CLI. Use when a task mentions napi-blood, a package.blood addon, @derive(napi.Export) / napi.Object / napi.Constructor / napi.Method, napi.Buffer, exposing Blood functions, structs or classes to JavaScript, napi_generated.blood, napi_register_module_v1, platform-specific npm packages, napi-blood build/artifacts/create-npm-dirs/pre-publish/rename/universalize, or prebuilt .node/.wasm addon distribution. Load the `blood` skill as well when editing Blood source or runtime code."
 metadata:
   tags: blood, node-api, napi, native-addons, prebuilt-binaries, npm, cli
 ---
@@ -72,9 +72,10 @@ Keep `@export("node_api_module_get_api_version_v1")` returning the configured mi
 ## Working on this repository
 
 - Node native TS type stripping: relative imports use `.ts` extensions; use `import type`; no `tsc` build step. Do not use `node --check` on `.ts` files — use dynamic `import()` or `npm test`.
-- Tests: `npm test` (ava, `tests/**/*.spec.ts`, 5m timeout, workerThreads false). Keep permanent coverage in `tests/napi-blood.spec.ts`.
+- Tests: `npm test` (ava, `tests/**/*.spec.ts`, 5m timeout, workerThreads false). Unit coverage goes in `tests/napi-blood.spec.ts`. `tests/e2e.spec.ts` scaffolds a project, builds `tests/fixtures/values.blood` and loads it in Node; it skips without `blood` locally and fails without it in CI, which installs the version pinned as `BLOOD_VERSION` in `.github/workflows/ci.yml`. Add a fixture export and an e2e assertion for every runtime feature.
 - CLI commands: `src/commands/*` (Clipanion option extensions + interactive prompts), base defs in `src/def/*`, API logic in `src/api/*`, utilities in `src/utils/*`, loaders in `src/api/templates/*`.
-- Runtime changes: add raw symbol to `napi/napi_shim.c` (lazy `dlsym`/`GetProcAddress`), declare in `Napi` extern service, add typed helpers in `napi/src/lib.blood`, and update `derive_napi` `uses:`/helper dispatch if generated wrappers need them. Verify end-to-end with a scratch project build and Node require.
+- Runtime changes: add raw symbol to `napi/napi_shim.c` (lazy `dlsym`/`GetProcAddress`), declare in `Napi` extern service, add typed helpers in `napi/src/lib.blood`, and update the shared `uses:` list of the `Export`/`Constructor`/`Method` traits and the `helper_name` dispatch in `derive_callback` if generated wrappers need them. Blood traits are pure, so `napi.Object` impls convert to and from the `napi.JsValue` tree and only the runtime calls N-API. Every callback must go through the shim trampoline (`blood_napi_create_function`, `define_method`, `define_class`) so traps become `ERR_BLOOD_TRAP`.
+- Source scanning and generation: `src/utils/blood.ts` parses the derives (one parser feeds both outputs), `src/utils/typegen.ts` renders `index.d.ts`, `src/utils/register.ts` renders `napi_generated.blood`. A new kind of export needs all three, so names in the declarations and the registration cannot drift.
 - Docs follow Diátaxis under `docs/{tutorials,how-to,reference,explanation}`; update relevant docs when CLI/config/runtime behavior changes.
 - Releases trigger `.github/workflows/publish.yml` via `workflow_dispatch` (`version`, optional `prerelease`), either from the Actions UI, `gh workflow run publish.yml -f version=patch`, or `./scripts/release.sh patch`. The workflow bumps/commits/tags, publishes via npm trusted publishing with provenance, and creates the GitHub release. See `docs/how-to/release-napi-blood.md`.
 
@@ -82,6 +83,6 @@ Keep `@export("node_api_module_get_api_version_v1")` returning the configured mi
 
 - [ ] `blood check <blood_package_name>` (when Blood edits/build are involved)
 - [ ] `npm test`
-- [ ] End-to-end addon build/load if runtime/templates changed (`napi-blood build --platform --release`, then `node -e "require('.').add(20, 22)"`)
+- [ ] End-to-end addon build/load if runtime/templates/generators changed: `npm test` with `blood` installed runs `tests/e2e.spec.ts`; check its tests ran rather than skipped
 - [ ] Packaging checks if manifests/artifacts changed (`napi-blood create-npm-dirs`, `napi-blood artifacts --output-dir ./artifacts`, `napi-blood pre-publish --dry-run`)
 - [ ] Docs/links updated when behavior or options changed
