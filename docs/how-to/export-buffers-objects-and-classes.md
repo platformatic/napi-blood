@@ -93,7 +93,7 @@ Prefer the `counter_add` form. Wrapper names use only the last segment of a func
 
 ### Limits
 
-- At most 65,535 class instances can be alive at once. Creating more throws `ERR_BLOOD_INSTANCES`. Instances are released by garbage collection, so a tight loop that creates many short-lived instances without returning to the event loop can reach the limit.
+- The number of live instances is bounded only by memory. An instance's Blood value is released when the JavaScript object is garbage collected.
 - A method cannot run on an instance that is already inside another method call.
 - Methods cannot take or return class instances. Pass the data as a `napi.Object` struct instead.
 - There are no getters, setters, or static methods yet. For a static member, create a function with `napi.create_function` and attach it to the class with `napi.set_property`.
