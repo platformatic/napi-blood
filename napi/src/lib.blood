@@ -57,7 +57,13 @@ extern service Napi {
     fn napi_get_property_names(env: Env, object: Value, mut result: Value) -> i32 = "napi_get_property_names"
     fn napi_get_property(env: Env, object: Value, key: Value, mut result: Value) -> i32 = "napi_get_property"
     fn blood_napi_is_finalize(env: Env) -> i32 = "blood_napi_is_finalize"
-    fn blood_napi_finalize_handle(info: CallbackInfo) -> u64 = "blood_napi_finalize_handle"
+    fn blood_napi_finalize_store(info: CallbackInfo) -> u64 = "blood_napi_finalize_store"
+    fn blood_napi_finalize_index(info: CallbackInfo) -> u64 = "blood_napi_finalize_index"
+    fn blood_napi_finalize_is_class(info: CallbackInfo) -> i32 = "blood_napi_finalize_is_class"
+    fn blood_napi_class_store(env: Env, info: CallbackInfo) -> u64 = "blood_napi_class_store"
+    fn blood_napi_class_set_store(env: Env, info: CallbackInfo, store: u64) -> i32 = "blood_napi_class_set_store"
+    fn blood_napi_instance_store(raw: u64) -> u64 = "blood_napi_instance_store"
+    fn blood_napi_instance_index(raw: u64) -> u64 = "blood_napi_instance_index"
     fn blood_napi_define_class(env: Env, name: [u8], ctor: std.ffi.CFn<fn(Env, CallbackInfo) -> Value>, mut result: Value) -> i32 = "blood_napi_define_class"
     fn blood_napi_define_method(env: Env, class_value: Value, name: [u8], cb: std.ffi.CFn<fn(Env, CallbackInfo) -> Value>) -> i32 = "blood_napi_define_method"
     fn blood_napi_wrap(env: Env, info: CallbackInfo, handle: u64, mut result: Value) -> i32 = "blood_napi_wrap"
@@ -1110,37 +1116,90 @@ pub fn is_finalize(env: Env) -> bool needs { Napi } {
     Napi.blood_napi_is_finalize(env) != 0i32
 }
 
-/// Drops the Blood value of a garbage-collected instance.
-pub fn class_drop<T: std.Storable>(info: CallbackInfo) needs { Napi } {
-    let raw = Napi.blood_napi_finalize_handle(info)
-    let _ = std.hot.try_box_drop<T>(raw)
+/// The instances of one class in one environment. Each instance owns one
+/// slot; a slot is empty while a method call has its value out, and its index
+/// is reused once the instance has been garbage collected.
+pub struct Instances<T> {
+    items: Vec<Option<T>>,
+    free: Vec<u64>,
 }
 
-/// The most class instances that can be alive at once, across all classes of
-/// all addons built with one Blood runtime. Instances live in `std.hot` boxes,
-/// whose slot table has this many entries.
-pub const MAX_LIVE_INSTANCES: u64 = 65535u64
+fn instances_swap<T: std.Storable>(mut all: Instances<T>, index: u64, move slot: Option<T>) -> Option<T> {
+    let none: Option<T> = Option.None
+    try { all.items.replace(index, move slot)? } catch { std.NotFound { .. } => none }
+}
+
+fn instances_put<T: std.Storable>(mut all: Instances<T>, move value: T) -> u64 {
+    let slot: Option<T> = Option.Some { value }
+    if all.free.len() == 0u64 {
+        let index = all.items.len()
+        all.items.push(move slot)
+        return index
+    }
+    let index: u64 = try { all.free.pop()? } catch { std.NotFound { .. } => 0u64 }
+    let _ = instances_swap<T>(mut all, index, move slot)
+    index
+}
+
+/// Runs for a garbage-collected instance, dropping its Blood value, and once
+/// more when the class itself is gone, dropping the store of its instances.
+pub fn class_drop<T: std.Storable>(info: CallbackInfo) needs { Napi } {
+    let store = Napi.blood_napi_finalize_store(info)
+    if store == 0u64 { return }
+    if Napi.blood_napi_finalize_is_class(info) != 0i32 {
+        let _ = std.hot.try_box_drop<Instances<T>>(store)
+        return
+    }
+    let index = Napi.blood_napi_finalize_index(info)
+    match std.hot.try_box_take<Instances<T>>(store) {
+        Option.Some { value: all } => {
+            let empty: Option<T> = Option.None
+            let _ = instances_swap<T>(mut all, index, move empty)
+            all.free.push(index)
+            let _ = std.hot.try_box_put<Instances<T>>(store, move all)
+        },
+        Option.None => {},
+    }
+}
 
 /// Gives the `this` of a constructor call ownership of `value` and returns `this`.
+/// The number of live instances is bounded only by memory.
 pub fn class_wrap<T: std.Storable>(env: Env, info: CallbackInfo, move value: T) -> Value needs { Napi } fails { Error } {
-    let raw: u64 = match std.hot.try_box_new<T>(move value) {
-        .Ok(handle) => handle,
-        .Err(_) => {
-            throw_error(env, "ERR_BLOOD_INSTANCES", "too many live Blood class instances")
+    let store = Napi.blood_napi_class_store(env, info)
+    if store == 0u64 {
+        let items: Vec<Option<T>> = []
+        let free: Vec<u64> = []
+        store = match std.hot.try_box_new<Instances<T>>(Instances { items, free }) {
+            .Ok(handle) => handle,
+            .Err(_) => fail Error { status: -6 },
+        }
+        if Napi.blood_napi_class_set_store(env, info, store) != 0i32 {
+            let _ = std.hot.try_box_drop<Instances<T>>(store)
             fail Error { status: -6 }
-        },
+        }
     }
+    let all: Instances<T> = match std.hot.try_box_take<Instances<T>>(store) {
+        Option.Some { value: found } => found,
+        Option.None => fail Error { status: -5 },
+    }
+    let index = instances_put<T>(mut all, move value)
     let out = Value.null()
-    let st = Napi.blood_napi_wrap(env, info, raw, mut out)
+    let st = Napi.blood_napi_wrap(env, info, index, mut out)
     if st != 0i32 {
-        let _ = std.hot.try_box_drop<T>(raw)
+        let empty: Option<T> = Option.None
+        let _ = instances_swap<T>(mut all, index, move empty)
+        all.free.push(index)
+    }
+    let _ = std.hot.try_box_put<Instances<T>>(store, move all)
+    if st != 0i32 {
         if st == 1i32 { throw_error(env, "ERR_BLOOD_CONSTRUCT", "class constructor cannot be invoked without 'new'") }
         fail Error { status: st }
     }
     out
 }
 
-/// The handle of the instance a method was called on.
+/// A token naming the instance a method was called on, for `class_take` and
+/// `class_put`.
 pub fn class_handle(env: Env, info: CallbackInfo) -> u64 needs { Napi } fails { Error } {
     let raw: u64 = 0u64
     let st = Napi.blood_napi_unwrap(env, info, mut raw)
@@ -1150,16 +1209,33 @@ pub fn class_handle(env: Env, info: CallbackInfo) -> u64 needs { Napi } fails { 
 
 /// Borrows the value of an instance for the length of one method call. Fails
 /// when `raw` is not an instance of `T`, or when the instance is already in use.
-pub fn class_take<T: std.Storable>(raw: u64) -> T fails { Error } {
-    match std.hot.try_box_take<T>(raw) {
+pub fn class_take<T: std.Storable>(raw: u64) -> T needs { Napi } fails { Error } {
+    let store = Napi.blood_napi_instance_store(raw)
+    let index = Napi.blood_napi_instance_index(raw)
+    let all: Instances<T> = match std.hot.try_box_take<Instances<T>>(store) {
+        Option.Some { value: found } => found,
+        Option.None => fail Error { status: -5 },
+    }
+    let empty: Option<T> = Option.None
+    let got = instances_swap<T>(mut all, index, move empty)
+    let _ = std.hot.try_box_put<Instances<T>>(store, move all)
+    match got {
         Option.Some { value } => value,
         Option.None => fail Error { status: -5 },
     }
 }
 
 /// Gives the value of an instance back after a method call.
-pub fn class_put<T: std.Storable>(raw: u64, move value: T) {
-    let _ = std.hot.try_box_put<T>(raw, move value)
+pub fn class_put<T: std.Storable>(raw: u64, move value: T) needs { Napi } {
+    let store = Napi.blood_napi_instance_store(raw)
+    let index = Napi.blood_napi_instance_index(raw)
+    match std.hot.try_box_take<Instances<T>>(store) {
+        Option.Some { value: all } => {
+            let _ = instances_swap<T>(mut all, index, Option.Some { value })
+            let _ = std.hot.try_box_put<Instances<T>>(store, move all)
+        },
+        Option.None => {},
+    }
 }
 
 /// Defines a JavaScript class whose constructor is a `@derive(napi.Constructor)` wrapper.

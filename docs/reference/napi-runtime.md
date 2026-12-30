@@ -24,7 +24,7 @@ The embedded `napi` Blood package (`napi/src/lib.blood` and `napi/napi_shim.c`) 
 - Error throwing: `blood_napi_throw_blood_error`, `blood_napi_throw_error`.
 - Bytes: `blood_napi_get_bytes_len`, `blood_napi_copy_bytes`, `blood_napi_create_buffer`.
 - Objects: `blood_napi_value_kind`, `napi_create_object`, `napi_get_property_names`, `napi_get_property`.
-- Classes: `blood_napi_define_class`, `blood_napi_define_method`, `blood_napi_wrap`, `blood_napi_unwrap`, `blood_napi_is_finalize`, `blood_napi_finalize_handle`.
+- Classes: `blood_napi_define_class`, `blood_napi_define_method`, `blood_napi_wrap`, `blood_napi_unwrap`, `blood_napi_class_store`, `blood_napi_class_set_store`, `blood_napi_instance_store`, `blood_napi_instance_index`, `blood_napi_is_finalize`, `blood_napi_finalize_store`, `blood_napi_finalize_index`, `blood_napi_finalize_is_class`.
 
 The `napi/napi_shim.c` file implements all symbols with lazy lookup: `dlsym(RTLD_DEFAULT, name)` on non-Windows platforms, and `GetModuleHandleA`/`GetProcAddress` (falling back to `node.dll`) on Windows.
 
@@ -115,16 +115,22 @@ The runtime implements `Object` for `i8`–`i64`, `u8`–`u64`, `f32`, `f64`, `b
 | `define_method(env, class_value, name, cb)` | Adds a `Method_for_<fn>` callback to the class prototype. |
 | `create_function(env, name, cb)`, `define_function(env, object, name, cb)` | Create a function, and create one and attach it as `object[name]`. |
 | `set_property(env, object, name, value)` | Sets `object[name] = value`; exports a class or adds a static member. |
-| `class_wrap<T>(env, info, move value)` | Moves `value` into a `std.hot` box, attaches the box handle to `this` with `napi_wrap`, and returns `this`. Throws `ERR_BLOOD_INSTANCES` when all `MAX_LIVE_INSTANCES` (65,535) slots are in use and `ERR_BLOOD_CONSTRUCT` when called without `new`. |
-| `class_handle(env, info)` | The box handle attached to `this` (`napi_unwrap`). |
-| `class_take<T>(raw)`, `class_put<T>(raw, move value)` | Take the instance value out of its box for one call and put it back. `class_take` fails with `status: -5` when the handle does not belong to a `T` or the instance is already taken. |
+| `class_wrap<T>(env, info, move value)` | Moves `value` into the class's instance store, attaches its index to `this` with `napi_wrap`, and returns `this`. Throws `ERR_BLOOD_CONSTRUCT` when called without `new`. |
+| `class_handle(env, info)` | A token naming the instance attached to `this` (`napi_unwrap`). |
+| `class_take<T>(raw)`, `class_put<T>(raw, move value)` | Take the instance value out of the store for one call and put it back. `class_take` fails with `status: -5` when the token does not belong to a `T` or the instance is already taken. |
 | `is_finalize(env)`, `class_drop<T>(info)` | Used by generated constructors; see below. |
 
-`T` must be `std.Storable`. The handle is typed, so a method called on an instance of another class fails instead of misreading memory.
+`T` must be `std.Storable`.
+
+### Instance storage
+
+Each class keeps the values of its instances in one `napi.Instances<T>`, a growable list held in a single `std.hot` box that the first construction creates. An instance is named by its class and its index in that list. The number of live instances is therefore bounded only by memory, and a class uses one `std.hot` slot however many instances it has. The index of a collected instance is reused.
+
+The box is typed, so a method called on an instance of another class fails instead of misreading memory. Each environment that loads the addon, such as a worker thread, defines its own classes and has its own stores.
 
 ### Finalization
 
-Blood cannot export a function with the Node-API finalizer signature per class. Instead the shim calls the class's constructor callback again when an instance is garbage collected, passing a sentinel `env` and the handle in place of the callback info. Generated constructors start with `if napi.is_finalize(env) { napi.class_drop<T>(info); return napi.Value.null() }`. The sentinel `env` must not be passed to any Node-API call.
+Blood cannot export a function with the Node-API finalizer signature per class. Instead the shim calls the class's constructor callback again when an instance is garbage collected, passing a sentinel `env` and a record naming the store and the index in place of the callback info. The same call, flagged as such, drops the store once the class and all its instances are gone. Generated constructors start with `if napi.is_finalize(env) { napi.class_drop<T>(info); return napi.Value.null() }`. The sentinel `env` must not be passed to any Node-API call.
 
 ## Traps
 

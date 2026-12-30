@@ -188,15 +188,21 @@ e2e('garbage-collected instances free their Blood value', async (t) => {
   }
   t.true(made > 65535)
 
-  // Without collection the limit is reported as an error, not a crash.
-  const live: unknown[] = []
-  t.throws(
-    () => {
-      for (;;) live.push(new m.Counter(0))
-    },
-    { code: 'ERR_BLOOD_INSTANCES' },
-  )
-  t.true(live.length > 60000)
+  // Far more instances alive at once than a `std.hot` slot table holds, each
+  // keeping its own value.
+  const live: Array<{ add(n: number): number }> = []
+  for (let i = 0; i < 200000; i++) live.push(new m.Counter(i))
+  t.is(live[0].add(1), 1)
+  t.is(live[70000].add(1), 70001)
+  t.is(live[199999].add(2), 200001)
+  t.is(live[199999].add(2), 200003)
+
+  // Slots freed by collection are reused by later instances.
+  live.length = 0
+  collect()
+  await nextTurn()
+  const again = new m.Counter(5)
+  t.is(again.add(1), 6)
 })
 
 e2e('a trap in Blood becomes a JavaScript error', async (t) => {

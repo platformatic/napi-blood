@@ -81,13 +81,8 @@ extern int32_t blood_last_trap_code(void);
 extern const char* blood_last_trap_msg(void);
 #endif
 
-static napi_value blood_trampoline(napi_env env, napi_callback_info info) {
-    typedef napi_status (*info_fn_t)(napi_env, napi_callback_info, size_t*, napi_value*, napi_value*, void**);
-    static info_fn_t get_info = 0; if (!get_info) get_info = (info_fn_t)get_sym("napi_get_cb_info");
-    size_t argc = 0;
-    void* data = 0;
-    if (!get_info || get_info(env, info, &argc, 0, 0, &data) != 0 || !data) return 0;
-    napi_value result = ((napi_callback)data)(env, info);
+static napi_value blood_call_checked(napi_env env, napi_callback_info info, napi_callback cb) {
+    napi_value result = cb(env, info);
 #ifndef __wasm__
     if (blood_last_trap_code() != 0) {
         typedef napi_status (*throw_fn_t)(napi_env, const char*, const char*);
@@ -98,6 +93,15 @@ static napi_value blood_trampoline(napi_env env, napi_callback_info info) {
     }
 #endif
     return result;
+}
+
+static napi_value blood_trampoline(napi_env env, napi_callback_info info) {
+    typedef napi_status (*info_fn_t)(napi_env, napi_callback_info, size_t*, napi_value*, napi_value*, void**);
+    static info_fn_t get_info = 0; if (!get_info) get_info = (info_fn_t)get_sym("napi_get_cb_info");
+    size_t argc = 0;
+    void* data = 0;
+    if (!get_info || get_info(env, info, &argc, 0, 0, &data) != 0 || !data) return 0;
+    return blood_call_checked(env, info, (napi_callback)data);
 }
 
 napi_status blood_napi_create_function(napi_env env, const char* name, size_t len, napi_callback cb, void* data, napi_value* result) {
@@ -398,37 +402,106 @@ napi_status napi_get_property(napi_env env, napi_value object, napi_value key, n
 /* ---- classes ------------------------------------------------------------- */
 
 /*
- * A class instance owns one Blood value, kept in a `std.hot` box and named by
- * a 64-bit handle. The handle lives in a small heap cell so it survives on
- * 32-bit targets, where it does not fit in a pointer.
+ * A class keeps the Blood values of its instances in one growable store, a
+ * single `std.hot` box created by the first construction. An instance is
+ * named by its class and its index in that store, so the number of live
+ * instances is bounded only by memory. Each environment that loads the addon
+ * defines its own classes, hence its own stores.
  *
  * Blood cannot export a finalizer with the Node-API finalize signature for
  * every class, so the constructor callback doubles as the finalizer: the shim
- * calls it with a sentinel `env` and the handle cell in place of the callback
- * info. Generated constructors check `blood_napi_is_finalize` first.
+ * calls it with a sentinel `env` and a `blood_finalize_req` in place of the
+ * callback info. Generated constructors check `blood_napi_is_finalize` first.
+ * The same route drops the store once the class and all its instances are
+ * gone.
  */
+typedef struct {
+    napi_callback ctor;
+    uint64_t store; /* 0 until the first instance */
+    size_t refs;    /* the class itself, plus one per live instance */
+} blood_class;
+
+typedef struct {
+    blood_class* cls;
+    uint64_t index;
+} blood_instance;
+
+typedef struct {
+    uint64_t store;
+    uint64_t index;
+    int32_t is_class;
+} blood_finalize_req;
+
 static char blood_finalize_sentinel;
 
 int32_t blood_napi_is_finalize(napi_env env) {
     return env == (napi_env)&blood_finalize_sentinel ? 1 : 0;
 }
 
-uint64_t blood_napi_finalize_handle(napi_callback_info info) {
-    return info ? *(uint64_t*)info : 0;
+uint64_t blood_napi_finalize_store(napi_callback_info info) {
+    return info ? ((blood_finalize_req*)info)->store : 0;
+}
+
+uint64_t blood_napi_finalize_index(napi_callback_info info) {
+    return info ? ((blood_finalize_req*)info)->index : 0;
+}
+
+int32_t blood_napi_finalize_is_class(napi_callback_info info) {
+    return info ? ((blood_finalize_req*)info)->is_class : 0;
+}
+
+static void blood_class_release(blood_class* cls) {
+    if (--cls->refs != 0) return;
+    if (cls->store != 0 && cls->ctor) {
+        blood_finalize_req req = { cls->store, 0, 1 };
+        cls->ctor((napi_env)&blood_finalize_sentinel, (napi_callback_info)&req);
+    }
+    free(cls);
+}
+
+static void blood_instance_finalize(napi_env env, void* data, void* hint) {
+    (void)env; (void)hint;
+    blood_instance* inst = (blood_instance*)data;
+    if (!inst) return;
+    blood_class* cls = inst->cls;
+    if (cls->store != 0 && cls->ctor) {
+        blood_finalize_req req = { cls->store, inst->index, 0 };
+        cls->ctor((napi_env)&blood_finalize_sentinel, (napi_callback_info)&req);
+    }
+    free(inst);
+    blood_class_release(cls);
 }
 
 static void blood_class_finalize(napi_env env, void* data, void* hint) {
-    (void)env;
-    napi_callback ctor = (napi_callback)hint;
-    if (ctor && data) ctor((napi_env)&blood_finalize_sentinel, (napi_callback_info)data);
-    free(data);
+    (void)env; (void)hint;
+    if (data) blood_class_release((blood_class*)data);
+}
+
+static napi_value blood_class_trampoline(napi_env env, napi_callback_info info) {
+    typedef napi_status (*info_fn_t)(napi_env, napi_callback_info, size_t*, napi_value*, napi_value*, void**);
+    static info_fn_t get_info = 0; if (!get_info) get_info = (info_fn_t)get_sym("napi_get_cb_info");
+    size_t argc = 0;
+    void* data = 0;
+    if (!get_info || get_info(env, info, &argc, 0, 0, &data) != 0 || !data) return 0;
+    return blood_call_checked(env, info, ((blood_class*)data)->ctor);
 }
 
 napi_status blood_napi_define_class(napi_env env, const char* name, size_t len, napi_callback ctor, napi_value* result) {
     typedef napi_status (*fn_t)(napi_env, const char*, size_t, napi_callback, void*, size_t, const void*, napi_value*);
+    typedef napi_status (*fin_fn_t)(napi_env, napi_value, void*, void (*)(napi_env, void*, void*), void*, void*);
     static fn_t fn = 0; if (!fn) fn = (fn_t)get_sym("napi_define_class");
+    static fin_fn_t add_finalizer = 0; if (!add_finalizer) add_finalizer = (fin_fn_t)get_sym("napi_add_finalizer");
     if (!fn) return 1;
-    return fn(env, name, len, blood_trampoline, (void*)ctor, 0, 0, result);
+    blood_class* cls = (blood_class*)malloc(sizeof(blood_class));
+    if (!cls) return 9;
+    cls->ctor = ctor;
+    cls->store = 0;
+    cls->refs = 1;
+    napi_status st = fn(env, name, len, blood_class_trampoline, cls, 0, 0, result);
+    if (st != 0) { free(cls); return st; }
+    /* Without a finalizer the class record simply lives as long as the process. */
+    if (add_finalizer) add_finalizer(env, *result, cls, blood_class_finalize, 0, 0);
+    return 0;
 }
 
 napi_status blood_napi_define_method(napi_env env, napi_value class_value, const char* name, size_t len, napi_callback cb) {
@@ -451,36 +524,54 @@ static napi_status blood_cb_this(napi_env env, napi_callback_info info, napi_val
     return fn(env, info, &argc, 0, this_value, data);
 }
 
+/* The store of the class being constructed, or 0 when it has none yet. */
+uint64_t blood_napi_class_store(napi_env env, napi_callback_info info) {
+    void* data = 0;
+    if (blood_cb_this(env, info, 0, &data) != 0 || !data) return 0;
+    return ((blood_class*)data)->store;
+}
+
+napi_status blood_napi_class_set_store(napi_env env, napi_callback_info info, uint64_t store) {
+    void* data = 0;
+    napi_status st = blood_cb_this(env, info, 0, &data);
+    if (st != 0) return st;
+    if (!data) return 1;
+    ((blood_class*)data)->store = store;
+    return 0;
+}
+
 /*
- * Attaches `handle` to the `this` of a constructor call and returns `this`.
- * `result` is set before anything can fail: Blood traps on a handle that is
- * still null after the call, and the caller must get the status instead so it
- * can drop the value it just boxed.
+ * Attaches instance `index` of the class being constructed to `this` and
+ * returns `this`. `result` is set before anything can fail: Blood traps on a
+ * handle that is still null after the call, and the caller must get the
+ * status instead so it can drop the value it just stored.
  */
-napi_status blood_napi_wrap(napi_env env, napi_callback_info info, uint64_t handle, napi_value* result) {
+napi_status blood_napi_wrap(napi_env env, napi_callback_info info, uint64_t index, napi_value* result) {
     typedef napi_status (*target_fn_t)(napi_env, napi_callback_info, napi_value*);
     typedef napi_status (*wrap_fn_t)(napi_env, napi_value, void*, void (*)(napi_env, void*, void*), void*, void*);
     static target_fn_t new_target = 0; if (!new_target) new_target = (target_fn_t)get_sym("napi_get_new_target");
     static wrap_fn_t wrap = 0; if (!wrap) wrap = (wrap_fn_t)get_sym("napi_wrap");
     napi_value this_value = 0;
-    void* ctor = 0;
-    napi_status st = blood_cb_this(env, info, &this_value, &ctor);
+    void* data = 0;
+    napi_status st = blood_cb_this(env, info, &this_value, &data);
     if (result) *result = this_value ? this_value : (napi_value)info;
     if (st != 0) return st;
-    if (!new_target || !wrap) return 9; /* napi_generic_failure */
+    if (!new_target || !wrap || !data) return 9; /* napi_generic_failure */
     napi_value target = 0;
     st = new_target(env, info, &target);
     if (st != 0) return st;
     if (!target) return 1; /* napi_invalid_arg: called without `new` */
-    uint64_t* cell = (uint64_t*)malloc(sizeof(uint64_t));
-    if (!cell) return 9;
-    *cell = handle;
-    st = wrap(env, this_value, cell, blood_class_finalize, ctor, 0);
-    if (st != 0) free(cell);
-    return st;
+    blood_instance* inst = (blood_instance*)malloc(sizeof(blood_instance));
+    if (!inst) return 9;
+    inst->cls = (blood_class*)data;
+    inst->index = index;
+    st = wrap(env, this_value, inst, blood_instance_finalize, 0, 0);
+    if (st != 0) { free(inst); return st; }
+    inst->cls->refs++;
+    return 0;
 }
 
-/* Reads the handle attached to the `this` of a method call. */
+/* Reads the instance attached to the `this` of a method call, as a token. */
 napi_status blood_napi_unwrap(napi_env env, napi_callback_info info, uint64_t* out) {
     typedef napi_status (*fn_t)(napi_env, napi_value, void**);
     static fn_t fn = 0; if (!fn) fn = (fn_t)get_sym("napi_unwrap");
@@ -488,10 +579,20 @@ napi_status blood_napi_unwrap(napi_env env, napi_callback_info info, uint64_t* o
     napi_value this_value = 0;
     napi_status st = blood_cb_this(env, info, &this_value, 0);
     if (st != 0) return st;
-    void* cell = 0;
-    st = fn(env, this_value, &cell);
+    void* inst = 0;
+    st = fn(env, this_value, &inst);
     if (st != 0) return st;
-    if (!cell) return 1;
-    *out = *(uint64_t*)cell;
+    if (!inst) return 1;
+    *out = (uint64_t)(uintptr_t)inst;
     return 0;
+}
+
+uint64_t blood_napi_instance_store(uint64_t token) {
+    blood_instance* inst = (blood_instance*)(uintptr_t)token;
+    return inst ? inst->cls->store : 0;
+}
+
+uint64_t blood_napi_instance_index(uint64_t token) {
+    blood_instance* inst = (blood_instance*)(uintptr_t)token;
+    return inst ? inst->index : 0;
 }
