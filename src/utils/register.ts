@@ -40,7 +40,7 @@ function lastSegment(ident: string): string {
 }
 
 function wrapperName(
-  role: 'Export' | 'Constructor' | 'Method',
+  role: 'Export' | 'Async' | 'Constructor' | 'Method',
   ident: string,
   namespace: string | undefined,
 ): string {
@@ -68,7 +68,10 @@ export function renderRegistration(
   let classIndex = 0
   for (const entry of exports) {
     if (entry.kind === 'function') {
-      const cb = callback(entry.ident, wrapperName('Export', entry.ident, entry.namespace))
+      const cb = callback(
+        entry.ident,
+        wrapperName(entry.async ? 'Async' : 'Export', entry.ident, entry.namespace),
+      )
       body.push(`napi.define_function(env, exports, "${entry.name}", ${cb})?`)
       continue
     }

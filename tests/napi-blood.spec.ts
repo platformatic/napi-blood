@@ -275,6 +275,24 @@ pub fn Counter.add(mut c: Counter, n: i64) -> i64 { c.count = c.count + n; c.cou
   t.true(source.includes('pub fn api_version() -> i32 { 8 }'))
   t.false(source.includes('Point'))
 
+  const asyncExports = parseBloodExportsFromSource(`
+namespace demo
+@derive(napi.Async)
+pub fn slow(input: napi.Buffer, times: u32) -> Vec<str> fails { Oops } { [] }
+@derive(napi.Async)
+pub fn quiet() -> () {}
+`)
+  t.deepEqual(
+    asyncExports.map((entry) => [entry.name, entry.async, entry.tsParams, entry.tsReturn]),
+    [
+      ['slow', true, 'input: Uint8Array, times: number', 'Promise<Array<string>>'],
+      ['quiet', true, '', 'Promise<void>'],
+    ],
+  )
+  const asyncSource = renderRegistration(asyncExports, { namespace: 'demo.napi_generated' })
+  t.true(asyncSource.includes('{ demo.Async_for_slow(env, info) }'))
+  t.true(asyncSource.includes('napi.define_function(env, exports, "slow", NapiSymbols.cb_0_slow())?'))
+
   const empty = renderRegistration([], { namespace: 'demo.napi_generated' })
   t.false(empty.includes('NapiSymbols'))
   t.false(empty.includes('api_version'))

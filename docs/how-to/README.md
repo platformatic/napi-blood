@@ -4,6 +4,7 @@ These guides solve specific tasks in an existing `napi-blood` project. If you ar
 
 - [Add an exported function](add-an-exported-function.md)
 - [Export buffers, objects, and classes](export-buffers-objects-and-classes.md)
+- [Throw typed errors and run functions asynchronously](throw-errors-and-run-async.md)
 - [Build prebuilt platform packages](build-prebuilt-packages.md)
 - [Configure WASI and Emscripten targets](configure-wasi-and-emscripten.md)
 - [Publish platform packages](publish-platform-packages.md)

@@ -147,7 +147,8 @@ e2e('classes keep Blood state behind JavaScript instances', async (t) => {
   t.true(counter instanceof m.Counter)
   t.is(counter.value(), 10)
   t.is(counter.add(5), 15)
-  t.throws(() => counter.add(-1), { code: 'ERR_BLOOD' })
+  // A declared failure throws under its own code.
+  t.throws(() => counter.add(-1), { code: 'ERR_NEGATIVE', message: 'negative' })
   // A failed call gives the instance back.
   t.is(counter.add(1), 16)
   t.deepEqual(counter.log(), ['add 5', 'add 1'])
@@ -214,8 +215,71 @@ e2e('a trap in Blood becomes a JavaScript error', async (t) => {
   t.is(m.pick([4, 5, 6], 2), 6)
 })
 
+e2e('a declared failure throws an error with its own code and message', async (t) => {
+  const { binding: m } = await addon!
+  t.is(m.lookup('name'), 'blood')
+  // A struct: the code comes from its name, the message from its doc comment.
+  const missing = t.throws(() => m.lookup('nope'), { code: 'ERR_MISSING_KEY' })
+  t.is(missing!.message, 'Nothing is stored under that key.')
+  t.true(missing instanceof Error)
+  // A `message` field is the message.
+  t.throws(() => m.lookup('a-very-long-key'), {
+    code: 'ERR_TOO_LONG',
+    message: 'the key `a-very-long-key` is longer than 8 bytes',
+  })
+  // An enum: one code per variant, without the `Error` of the type name.
+  t.is(m.parse_digits('42'), 42)
+  t.throws(() => m.parse_digits(''), { code: 'ERR_PARSE_EMPTY', message: 'The input is empty.' })
+  t.throws(() => m.parse_digits('4x'), { code: 'ERR_PARSE_BAD_DIGIT', message: 'byte 1 is not a digit' })
+  // Neither a `message` field nor a doc comment: the name in words.
+  t.throws(() => m.parse_digits('99999'), { code: 'ERR_PARSE_OUT_OF_RANGE', message: 'out of range' })
+  // A bad argument is still the generic error.
+  t.throws(() => m.parse_digits(3), { code: 'ERR_BLOOD' })
+})
+
+e2e('an async function returns a promise and runs off the JavaScript thread', async (t) => {
+  const { binding: m } = await addon!
+  const pending = m.sum_async([1, 2, 3])
+  t.true(pending instanceof Promise)
+  t.is(await pending, 6)
+  t.is(await m.parse_async('17'), 17)
+  t.deepEqual(await m.translate_async({ x: 1, y: 2 }, 3, 'moved'), { x: 4, y: 2, label: 'moved' })
+  t.deepEqual(await m.translate_async({ x: 1, y: 2 }, 3, null), { x: 4, y: 2, label: null })
+  t.deepEqual(await m.reverse_async(Buffer.from('abc')), Buffer.from('cba'))
+  t.is(await m.nothing_async(), undefined)
+  t.not(await m.thread_id_async(), m.thread_id())
+
+  // The arguments are copied before the call returns.
+  const xs = [1, 2, 3]
+  const later = m.sum_async(xs)
+  xs[0] = 100
+  t.is(await later, 6)
+
+  // Many calls at once, more than the pool has threads.
+  const all = await Promise.all(Array.from({ length: 500 }, (_, i) => m.sum_async([i, 1])))
+  t.deepEqual(all, Array.from({ length: 500 }, (_, i) => i + 1))
+})
+
+e2e('an async function rejects with failures, bad arguments and traps', async (t) => {
+  const { binding: m } = await addon!
+  const empty = await t.throwsAsync(() => m.parse_async(''), { code: 'ERR_PARSE_EMPTY' })
+  t.is(empty!.message, 'The input is empty.')
+  t.true(empty instanceof Error)
+  await t.throwsAsync(() => m.parse_async('1x'), { code: 'ERR_PARSE_BAD_DIGIT', message: 'byte 1 is not a digit' })
+  // An argument of the wrong type rejects; a wrong number of arguments throws.
+  await t.throwsAsync(() => m.sum_async('nope'), { code: 'ERR_BLOOD' })
+  t.throws(() => m.sum_async(), { code: 'ERR_BLOOD' })
+  const trap = await t.throwsAsync(() => m.pick_async([4, 5, 6], 3), { code: 'ERR_BLOOD_TRAP' })
+  t.regex(trap!.message, /trap/)
+  // The addon keeps working afterwards.
+  t.is(await m.pick_async([4, 5, 6], 2), 6)
+})
+
 e2e('declarations describe interfaces and classes', async (t) => {
   const { dts } = await addon!
+  t.true(dts.includes('export declare function sum_async(xs: Array<number>): Promise<number>'))
+  t.true(dts.includes('export declare function nothing_async(): Promise<void>'))
+  t.true(dts.includes('export declare function reverse_async(input: Uint8Array): Promise<Buffer>'))
   t.true(dts.includes('export interface Point {\n  x: number\n  y: number\n  label?: string | null\n}'))
   t.true(dts.includes('  data: Buffer\n'))
   t.true(dts.includes('export declare function reverse(input: Uint8Array): Buffer'))
