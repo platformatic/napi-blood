@@ -10,7 +10,7 @@ permissions:
 
 env:
   # The Blood toolchain the end-to-end tests build with.
-  BLOOD_VERSION: 0.0.25
+  BLOOD_VERSION: 0.0.26
 
 jobs:
   test:

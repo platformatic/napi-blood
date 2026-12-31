@@ -32,9 +32,9 @@ N-API reports errors through status codes, while Blood uses `fails { ... }` with
 
 - Helper functions return `Error { status: i32 }` when an N-API call returns non-zero, or synthetic status values `-1` (range/argument/negative u64 checks) and `-2` (invalid UTF-8).
 - `check_args` verifies the JS argument count equals the declared parameter count. On mismatch it calls `napi_throw_error(env, "ERR_BLOOD", "Blood native function failed")` and fails.
-- The generated wrapper catches any failure, calls `napi.throw_blood_error(env)` to throw `ERR_BLOOD`, and returns a null `napi.Value`. Because JS exceptions are already pending, the return value is ignored by Node.
+- The generated wrapper catches each failure the function declares and throws an error whose code and message come from the failure type. Any other failure reaches a last arm, which calls `napi.throw_blood_error(env)` to throw `ERR_BLOOD`. Every arm returns a null `napi.Value`. Because JS exceptions are already pending, the return value is ignored by Node.
 
-One trade-off is that detailed Blood error messages do not cross the N-API boundary: JavaScript sees `ERR_BLOOD` with a generic message, while the underlying status code is only available to Blood-side callers. Extending the shim to carry structured messages is possible without changing generated wrapper signatures.
+The code and the message of a declared failure cross the boundary, but its other fields do not. Failures of the runtime itself, such as a bad argument, still surface as `ERR_BLOOD` with a generic message, and their status code is only available to Blood-side callers.
 
 ## Why `Option` maps to `null` and `Vec` to JS arrays
 
@@ -49,7 +49,7 @@ Scalar helpers enforce range checks for narrower types and bridge `u64` through 
 
 ## Boundaries and future work
 
-The current runtime deliberately covers scalars, strings, booleans, units, `Option`, and `Vec`. Callbacks as values, objects/classes, `Uint8Array`/buffers, BigInt, async functions/promises, and struct conversions are not derived yet. The shim can be extended incrementally: add raw N-API wrappers to `napi_shim.c` and the `Napi` extern service, add typed helpers to `src/lib.blood`, and extend `get_helper_name`/`put_helper_name` and the deriver uses list.
+The runtime covers scalars, strings, booleans, units, buffers, plain objects, classes, `Option` and `Vec`, and functions that return a promise. Callbacks as values, BigInt and enums are not derived yet. The shim can be extended incrementally: add raw N-API wrappers to `napi_shim.c` and the `Napi` extern service, add typed helpers to `src/lib.blood`, and extend `get_helper_name`/`put_helper_name` and the deriver uses list.
 
 ## Related
 

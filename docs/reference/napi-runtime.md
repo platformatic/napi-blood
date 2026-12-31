@@ -24,6 +24,7 @@ The embedded `napi` Blood package (`napi/src/lib.blood` and `napi/napi_shim.c`) 
 - Error throwing: `blood_napi_throw_blood_error`, `blood_napi_throw_error`.
 - Bytes: `blood_napi_get_bytes_len`, `blood_napi_copy_bytes`, `blood_napi_create_buffer`.
 - Objects: `blood_napi_value_kind`, `napi_create_object`, `napi_get_property_names`, `napi_get_property`.
+- Async functions: `blood_napi_async_phase`, `blood_napi_async_job`, `blood_napi_async_settles`, `blood_napi_async_env`, `blood_napi_async_start`, `blood_napi_async_resolve`, `blood_napi_async_reject`.
 - Classes: `blood_napi_define_class`, `blood_napi_define_method`, `blood_napi_wrap`, `blood_napi_unwrap`, `blood_napi_class_store`, `blood_napi_class_set_store`, `blood_napi_instance_store`, `blood_napi_instance_index`, `blood_napi_is_finalize`, `blood_napi_finalize_store`, `blood_napi_finalize_index`, `blood_napi_finalize_is_class`.
 
 The `napi/napi_shim.c` file implements all symbols with lazy lookup: `dlsym(RTLD_DEFAULT, name)` on non-Windows platforms, and `GetModuleHandleA`/`GetProcAddress` (falling back to `node.dll`) on Windows.
@@ -152,7 +153,7 @@ Wrapper behaviour:
 2. For each parameter, in order, calls the matching `get_<helper>` or `get_option_*`/`get_vec_*` helper with the argument index and binds it to a local named `__napi_arg_<i>`.
 3. Calls the target function, propagating `fails` errors.
 4. Converts the return value with the matching `put_*` helper (`()` becomes `put_unit`, returning `undefined`; `Option.None` becomes `null`; vectors become JS arrays).
-5. Wraps the body in a catch that throws `ERR_BLOOD` via `napi.throw_blood_error` and returns a null value.
+5. Wraps the body in a catch with one arm per declared failure, which throws an error with that failure's code and message through `napi.throw_error` (see [Failures](#failures)), and a last arm that throws `ERR_BLOOD` via `napi.throw_blood_error`. Every arm returns a null value.
 
 The deriver refuses:
 
@@ -167,6 +168,35 @@ Each parameter and the return type is converted by the first helper that applies
 3. every other type: `get_object` / `put_object`, so the type must implement `napi.Object`. This covers derived structs and nested generics such as `Option<Vec<i64>>`, `Vec<Point>` or `Vec<napi.Buffer>`. A type without an impl is a compile error at the derive site: ``no impl of `napi.Object` for `<type>` ``.
 
 A `()` return uses `put_unit`. A parameter declared `move` receives its argument by move.
+
+## Failures
+
+For each type in the `fails` clause of a derived function, the wrapper catches the failure and reports it under its own code. This applies to `napi.Export`, `napi.Constructor`, `napi.Method` and `napi.Async`.
+
+| Failure type | Code |
+| --- | --- |
+| A struct `Name` | `ERR_<NAME>` |
+| A variant `V` of an enum `Name` | `ERR_<NAME>_<V>` |
+| A variant `V` of an enum named `Error` | `ERR_<V>` |
+| `napi.Error`, a generic type, or anything that is not a struct or an enum | `ERR_BLOOD`, through the last arm |
+
+Names are split into words at capitals and written in capitals joined by `_`: `PixelLimit` is `PIXEL_LIMIT`, and `HTTPError` is `HTTP`. A trailing `Error` in the type name is dropped before the code is made.
+
+The message is the `message` field of the struct or variant when it has one of type `str` that is not `priv`; otherwise its doc comment; otherwise its name in lower-case words.
+
+A synchronous wrapper throws with `napi.throw_error(env, code, message)`. An async wrapper records the pair with `napi.async_fail` and the promise rejects with an `Error` carrying them. An error thrown by the function itself with `napi.throw_error` before it fails still wins.
+
+## `@derive(napi.Async)`
+
+Generates `Async_for_<fn>`, a function that returns a `Promise`. Node-API calls the wrapper once from JavaScript; the shim then calls it twice more with a sentinel `env` and a request record in place of the callback info.
+
+1. **Call**, on the JavaScript thread. `async_start(env, info, n)` checks the argument count, copies every argument into a `JsValue`, stores them in an `AsyncJob` in a shared `std.hot` box, creates the promise and queues the work with `napi_create_async_work`. A failure here throws `ERR_BLOOD` from the call.
+2. **Run**, on a thread of the libuv pool. The wrapper takes the arguments with `async_args`, converts each with `async_arg<T>`, calls the function, and records the result with `async_done<T>` or `async_done_unit`. A declared failure is recorded with `async_fail`; any other failure, including an argument that does not convert, is recorded as `ERR_BLOOD`.
+3. **Settle**, on the JavaScript thread. `async_finish` removes the job, converts the result with `put_js_value` and resolves the promise, or rejects it with an `Error` carrying the recorded code and message.
+
+A trap during the run or while settling rejects the promise with `ERR_BLOOD_TRAP` and the trap message. The job is dropped in every case.
+
+Every parameter type and the return type must implement `napi.Object`; `()` is allowed as a return type only. `mut` parameters are refused. Scalars that the synchronous wrapper reads directly go through `napi.Object` here, so an integer argument with a fraction, or out of range, rejects instead of being truncated. The wrapper must be registered as a plain function, not as a class method: the shim reads the callback from the function's `data` slot.
 
 ## `@derive(napi.Constructor)` and `@derive(napi.Method)`
 

@@ -96,3 +96,77 @@ pub struct Other { v: i64 }
 pub fn other_new() -> Other { Other { v: 7 } }
 @derive(napi.Method)
 pub fn other_get(o: Other) -> i64 { o.v }
+
+// --- typed errors -----------------------------------------------------------
+
+/// Nothing is stored under that key.
+pub struct MissingKey {}
+
+pub struct TooLong { message: str }
+
+pub enum ParseError {
+    /// The input is empty.
+    Empty,
+    BadDigit { pub message: str },
+    OutOfRange { pub limit: i64 },
+}
+
+@derive(napi.Export)
+pub fn lookup(key: str) -> str fails { MissingKey, TooLong } {
+    if key.len() > 8u64 { fail TooLong { message: "the key `${key}` is longer than 8 bytes" } }
+    if key != "name" { fail MissingKey {} }
+    "blood"
+}
+
+fn digits(text: str) -> i64 fails { ParseError } {
+    let bytes: [u8] = text
+    if bytes.len() == 0u64 { fail ParseError.Empty }
+    let out: i64 = 0i64
+    for i in 0..bytes.len() {
+        let c = bytes[i]
+        if c < 48u8 || c > 57u8 { fail ParseError.BadDigit { message: "byte ${i} is not a digit" } }
+        out = out * 10i64 + (c - 48u8).to_i64()
+        if out > 1000i64 { fail ParseError.OutOfRange { limit: 1000i64 } }
+    }
+    out
+}
+
+@derive(napi.Export)
+pub fn parse_digits(text: str) -> i64 fails { ParseError } { digits(text)? }
+
+// --- async ------------------------------------------------------------------
+
+@derive(napi.Async)
+pub fn sum_async(xs: Vec<i64>) -> i64 {
+    let total: i64 = 0i64
+    for i in 0..xs.len() { total = total + xs[i] }
+    total
+}
+
+@derive(napi.Async)
+pub fn parse_async(text: str) -> i64 fails { ParseError } { digits(text)? }
+
+@derive(napi.Async)
+pub fn translate_async(p: Point, dx: f64, label: Option<str>) -> Point {
+    Point { x: p.x + dx, y: p.y, label: label.clone() }
+}
+
+@derive(napi.Async)
+pub fn reverse_async(input: napi.Buffer) -> napi.Buffer {
+    let out = Vec.new<u8>()
+    let n = input.data.len()
+    for i in 0..n { out.push(input.data[n - 1u64 - i]) }
+    napi.Buffer.from_vec(move out)
+}
+
+@derive(napi.Async)
+pub fn nothing_async() -> () {}
+
+@derive(napi.Async)
+pub fn pick_async(xs: Vec<i64>, i: u64) -> i64 { xs[i] }
+
+@derive(napi.Async)
+pub fn thread_id_async() -> u64 { std.perf.thread_id() }
+
+@derive(napi.Export)
+pub fn thread_id() -> u64 { std.perf.thread_id() }

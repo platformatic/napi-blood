@@ -34,7 +34,7 @@ export type BloodExportKind = 'function' | 'class' | 'interface'
 
 export interface BloodExport {
   /**
-   * `function`: a `@derive(napi.Export)` function.
+   * `function`: a `@derive(napi.Export)` or `@derive(napi.Async)` function.
    * `class`: a struct with `@derive(napi.Constructor)` / `@derive(napi.Method)` functions.
    * `interface`: a `@derive(napi.Object)` struct; it only exists in the type declarations.
    */
@@ -55,6 +55,8 @@ export interface BloodExport {
   constructorNamespace?: string
   /** `function` only: namespace of the source file that declares it. */
   namespace?: string
+  /** `function` only: a `@derive(napi.Async)` function, which returns a promise. */
+  async?: boolean
   /** `class` only. */
   methods?: BloodMethod[]
 }
@@ -156,7 +158,7 @@ export async function resolveBloodPackage(
           const text = stripBloodComments(await readFile(file, 'utf8'))
           if (
             /@derive\s*\(/.test(text) &&
-            /\bnapi\.(Export|Constructor|Method|Object)\b/.test(text)
+            /\bnapi\.(Export|Async|Constructor|Method|Object)\b/.test(text)
           ) {
             hasExport = true
             break
@@ -726,6 +728,7 @@ export function resolveBloodExportTypes(exports: BloodExport[]): BloodExport[] {
     entry.tsParams = renderParams(entry.params, known)
     entry.tsReturn =
       entry.kind === 'class' ? entry.ident : renderReturn(entry.returnType, known)
+    if (entry.async) entry.tsReturn = `Promise<${entry.tsReturn}>`
     for (const method of entry.methods ?? []) {
       method.tsParams = renderParams(method.params, known)
       method.tsReturn = renderReturn(method.returnType, known)
@@ -796,10 +799,11 @@ export function parseBloodExportsFromSource(source: string): BloodExport[] {
     const isExport =
       /\bnapi\.Export\b/.test(args) ||
       /(?:^|[,(\s])Export(?:\s*[,)]|$)/.test(args)
+    const isAsync = /\bnapi\.Async\b/.test(args)
     const isConstructor = /\bnapi\.Constructor\b/.test(args)
     const isMethod = /\bnapi\.Method\b/.test(args)
     const isObject = /\bnapi\.Object\b/.test(args)
-    if (!isExport && !isConstructor && !isMethod && !isObject) continue
+    if (!isExport && !isAsync && !isConstructor && !isMethod && !isObject) continue
     const itemStart = skipAttributes(stripped, close + 1)
 
     if (isObject) {
@@ -870,6 +874,7 @@ export function parseBloodExportsFromSource(source: string): BloodExport[] {
         returnType: parsed.returnType,
         tsParams: '',
         tsReturn: '',
+        ...(isAsync ? { async: true } : {}),
       },
     ])
   }

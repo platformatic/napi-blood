@@ -30,7 +30,7 @@ Example setup steps:
 - name: Install Blood
   run: |
     curl -fsSL -o "$RUNNER_TEMP/install-blood.sh" https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-    sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.25
+    sh "$RUNNER_TEMP/install-blood.sh" --version 0.0.26
     echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 - run: npm ci
 ```
